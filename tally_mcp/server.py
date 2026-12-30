@@ -147,6 +147,57 @@ def list_transactions(
     return _request("GET", "/api/transactions", params=params)
 
 
+# ── planned payments (forecast definitions, not ledger transactions) ────────
+
+@mcp.tool()
+def list_planned_payments() -> dict:
+    """List OTC/MRC definitions and next due dates, including inactive rows."""
+    return _request("GET", "/api/planned-payments")
+
+
+@mcp.tool()
+def get_planned_payment(recur_id: str) -> dict:
+    """Read a planned payment and its revision before updating or deleting."""
+    return _request("GET", f"/api/planned-payments/{recur_id}")
+
+
+@mcp.tool()
+def create_planned_payment(
+    name: str, account_id: str, category: str, amount: float,
+    charge_type: str, external_pipeline: bool, start_date: str | None = None,
+    currency: str | None = None, flow: str = "expense", frequency: str = "monthly",
+    end_date: str | None = None, day_of_month: int | None = None,
+    month_of_year: int | None = None, active: bool = True, note: str = "",
+) -> dict:
+    """Create a forecast definition; never posts a transaction now. OTC requires
+    start_date (YYYY-MM-DD); MRC requires cadence fields. Set external_pipeline
+    true for an actual charge owned by email ingestion, never the scheduled
+    poster. Exact repeats return the original ID rather than duplicating it.
+    Read list_reference first and list_planned_payments to check duplicates."""
+    body = dict(name=name, account_id=account_id, category=category, amount=amount,
+                charge_type=charge_type, external_pipeline=external_pipeline,
+                start_date=start_date, currency=currency, flow=flow,
+                frequency=frequency, end_date=end_date, day_of_month=day_of_month,
+                month_of_year=month_of_year, active=active, note=note)
+    return _request("POST", "/api/planned-payments", json=body)
+
+
+@mcp.tool()
+def update_planned_payment(recur_id: str, expected_revision: str, payment: dict) -> dict:
+    """Replace a definition with all writable fields, using the revision from
+    get_planned_payment. No actual ledger entries or balances are changed."""
+    return _request("PUT", f"/api/planned-payments/{recur_id}",
+                    json={"expected_revision": expected_revision, "payment": payment})
+
+
+@mcp.tool()
+def delete_planned_payment(recur_id: str, expected_revision: str) -> dict:
+    """Delete only an explicitly identified planned payment, after owner
+    approval and get_planned_payment. Historical transactions are retained."""
+    return _request("DELETE", f"/api/planned-payments/{recur_id}",
+                    json={"expected_revision": expected_revision})
+
+
 # ── parse / write tools ──────────────────────────────────────────────────────
 
 @mcp.tool()

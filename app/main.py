@@ -1,11 +1,14 @@
 """FastAPI app: pages, JSON API, lifespan (connection pool + scheduler)."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -706,6 +709,151 @@ def page_log():
 
 # ── JSON API ────────────────────────────────────────────────────────────────
 
+class PlannedPaymentBody(BaseModel):
+    """Complete planned-payment definition; no actual ledger mutation."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    account_id: str = Field(min_length=1, max_length=100)
+    category: str = Field(min_length=1, max_length=100)
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    currency: str | None = None
+    flow: Literal["expense", "income", "transfer"] = "expense"
+    charge_type: Literal["OTC", "MRC"]
+    frequency: Literal["monthly", "yearly", "every30"] = "monthly"
+    start_date: str | None = None
+    end_date: str | None = None
+    day_of_month: int | None = Field(default=None, ge=1, le=31)
+    month_of_year: int | None = Field(default=None, ge=1, le=12)
+    active: bool = Field(default=True, strict=True)
+    external_pipeline: bool = Field(strict=True)
+    note: str = Field(default="", max_length=2000)
+
+
+class PlannedPaymentReplace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    payment: PlannedPaymentBody
+
+
+class PlannedPaymentDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def _planned_payment_data(body: PlannedPaymentBody, *, existing_account: str | None = None) -> dict:
+    for field in ("start_date", "end_date"):
+        value = getattr(body, field)
+        if value is not None:
+            try:
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                    raise ValueError()
+                date.fromisoformat(value)
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"invalid {field}; expected YYYY-MM-DD")
+    if body.charge_type == "OTC" and not body.start_date:
+        raise HTTPException(status_code=422, detail="OTC requires start_date (payment date)")
+    if body.charge_type == "OTC" and body.end_date not in (None, body.start_date):
+        raise HTTPException(status_code=422, detail="OTC end_date must match payment date")
+    if body.start_date and body.end_date and body.end_date < body.start_date:
+        raise HTTPException(status_code=422, detail="end_date precedes start_date")
+    if body.charge_type == "MRC":
+        if body.frequency == "every30" and not body.start_date:
+            raise HTTPException(status_code=422, detail="every30 requires start_date (anchor)")
+        if body.frequency in ("monthly", "yearly") and body.day_of_month is None:
+            raise HTTPException(status_code=422, detail="MRC requires day_of_month")
+        if body.frequency == "yearly" and body.month_of_year is None:
+            raise HTTPException(status_code=422, detail="yearly requires month_of_year")
+    data = _parse_recurring_form(body.model_dump(), allow_existing_inactive=existing_account)
+    # Dates in the database are date objects. The canonical form normalizes OTC
+    # to the same start/end date and a legacy monthly cadence.
+    for key in ("start_date", "end_date"):
+        if data[key]:
+            data[key] = date.fromisoformat(data[key])
+    return data
+
+
+def _planned_payment_revision(row: dict) -> str:
+    encoded = json.dumps(_jsonable(row), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _planned_payment_view(row: dict) -> dict:
+    return {**_jsonable(row), "revision": _planned_payment_revision(row),
+            "next_due": _jsonable(jobs.next_due(row, today(), strictly_after=True))}
+
+
+@app.get("/api/planned-payments")
+def api_planned_payments():
+    """List forecast definitions, including inactive and completed OTCs."""
+    items = [_planned_payment_view(row) for row in queries.list_recurring()]
+    return {"payments": items, "count": len(items)}
+
+
+@app.get("/api/planned-payments/{recur_id}")
+def api_planned_payment(recur_id: str):
+    row = queries.get_recurring(recur_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="planned payment not found")
+    return {"payment": _planned_payment_view(row)}
+
+
+@app.post("/api/planned-payments", status_code=201)
+def api_create_planned_payment(body: PlannedPaymentBody):
+    """Create a forecast definition. An exact repeated request returns the existing definition."""
+    data = _planned_payment_data(body)
+    with db.transaction():
+        # Serialize the legacy numeric-ID allocation against both API and UI creates.
+        db.execute("LOCK TABLE recurring IN SHARE ROW EXCLUSIVE MODE")
+        matches = [row for row in queries.list_recurring()
+                   if all(row.get(key) == value for key, value in data.items())]
+        if len(matches) > 1:
+            raise HTTPException(status_code=409, detail="multiple identical planned payments; reconcile existing IDs")
+        if matches:
+            return JSONResponse({"ok": True, "created": False,
+                                 "payment": _planned_payment_view(matches[0])}, status_code=200)
+        recur_id = queries.create_recurring(data)
+        row = queries.get_recurring(recur_id)
+        if row is None:
+            raise RuntimeError("planned payment missing before commit")
+        return {"ok": True, "created": True, "payment": _planned_payment_view(row)}
+
+
+@app.put("/api/planned-payments/{recur_id}")
+def api_replace_planned_payment(recur_id: str, body: PlannedPaymentReplace):
+    """Replace an identified definition only if its current revision matches."""
+    with db.transaction():
+        db.execute("LOCK TABLE recurring IN SHARE ROW EXCLUSIVE MODE")
+        row = queries.get_recurring(recur_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="planned payment not found")
+        data = _planned_payment_data(body.payment, existing_account=row["account_id"])
+        if all(row.get(key) == value for key, value in data.items()):
+            return {"ok": True, "updated": False, "payment": _planned_payment_view(row)}
+        if _planned_payment_revision(row) != body.expected_revision:
+            raise HTTPException(status_code=409, detail="planned payment changed; read it again")
+        if queries.update_recurring(recur_id, data) != 1:
+            raise RuntimeError("planned payment update affected unexpected rows")
+        result = queries.get_recurring(recur_id)
+        if result is None:
+            raise RuntimeError("planned payment missing before commit")
+        return {"ok": True, "updated": True, "payment": _planned_payment_view(result)}
+
+
+@app.delete("/api/planned-payments/{recur_id}")
+def api_delete_planned_payment(recur_id: str, body: PlannedPaymentDelete):
+    """Delete a forecast definition, never deleting its historical transactions."""
+    with db.transaction():
+        db.execute("LOCK TABLE recurring IN SHARE ROW EXCLUSIVE MODE")
+        row = queries.get_recurring(recur_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="planned payment not found")
+        if _planned_payment_revision(row) != body.expected_revision:
+            raise HTTPException(status_code=409, detail="planned payment changed; read it again")
+        if queries.delete_recurring(recur_id) != 1:
+            raise RuntimeError("planned payment delete affected unexpected rows")
+        return {"ok": True, "deleted": recur_id}
+
+
 @app.get("/api/dashboard")
 def api_dashboard():
     return JSONResponse(_jsonable(queries.dashboard(today())))
@@ -750,7 +898,7 @@ def api_reference():
     rather than hard-coding ids, since accounts/categories are user-editable."""
     return JSONResponse(_jsonable({
         "accounts": queries.accounts(),
-        "capabilities": {"transaction_date": {"version": 1, "endpoint": "/api/txn/dated", "format": "YYYY-MM-DD", "timezone": "Asia/Singapore", "max": "today", "atomic_transfer": True, "balance_effect": "latest_snapshot"}, "transaction_metadata": {"version": 1, "endpoint": "/api/txn/{txn_id}/metadata", "compare_and_swap": True}},
+        "capabilities": {"transaction_date": {"version": 1, "endpoint": "/api/txn/dated", "format": "YYYY-MM-DD", "timezone": "Asia/Singapore", "max": "today", "atomic_transfer": True, "balance_effect": "latest_snapshot"}, "transaction_metadata": {"version": 1, "endpoint": "/api/txn/{txn_id}/metadata", "compare_and_swap": True}, "planned_payments": {"version": 1, "endpoint": "/api/planned-payments", "charge_types": ["OTC", "MRC"], "exact_create_dedup": True, "compare_and_swap": True, "projection_only": "external_pipeline"}},
         "categories": queries.categories(),
         "currencies": fx.CURRENCIES,
     }))

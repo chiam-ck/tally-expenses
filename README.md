@@ -98,6 +98,40 @@ Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
 
+### Planned Payments API (v1.13.0)
+
+Use the existing API key or MCP token. The JSON API does not need a browser
+session. `GET /api/reference` advertises `capabilities.planned_payments`.
+
+| Method | Route | Effect |
+|---|---|---|
+| GET | `/api/planned-payments` | List definitions, next due dates and revision hashes |
+| GET | `/api/planned-payments/{recur_id}` | Get one definition |
+| POST | `/api/planned-payments` | Create; exact repeat returns the original ID |
+| PUT | `/api/planned-payments/{recur_id}` | Complete replacement with expected revision |
+| DELETE | `/api/planned-payments/{recur_id}` | Remove definition with expected revision; keeps prior ledger entries |
+
+Example body for an external email-managed one-time forecast expense:
+
+```json
+{"name":"Hotel booking","account_id":"example","category":"Other","amount":100.00,"currency":"SGD","charge_type":"OTC","start_date":"2031-01-15","external_pipeline":true}
+```
+
+Resolve live account/category IDs first. OTC's exact due date is `start_date`;
+MRC supports monthly, yearly and every30, requiring the relevant day/month
+or anchor. `external_pipeline` is explicit: true is forecast only and will not
+be auto-posted; false leaves posting to the scheduled job. An API write
+creates no immediate transaction or balance change. The forecast includes
+future dates only; update the payment date when the expected charge moves.
+No automatic reconciliation to a receipt is implied.
+
+PUT takes `{"expected_revision":"<revision from GET>","payment":{...}}`,
+with the full writable definition; DELETE takes the expected revision in its
+JSON body. A stale revision returns 409; read back before retrying any
+uncertain write. A repeated identical POST returns 200 with `created:false`,
+while new definitions return 201. Distinguish genuinely separate identical
+charges by name/note. No schema migration is needed.
+
 ## Agent access (MCP)
 
 The `tally-mcp` sidecar exposes every API endpoint as MCP tools so your AI
@@ -105,7 +139,8 @@ agent (Hermes, Claude, etc.) can read and write your finances:
 
 `get_dashboard` · `get_liquid_cash` · `list_reference` · `list_transactions`
 `get_fx_rates` · `parse_expense` · `log_transaction` · `log_from_text`
-`delete_transaction` · `set_balance`
+`delete_transaction` · `set_balance` · `list_planned_payments` · `get_planned_payment`
+`create_planned_payment` · `update_planned_payment` · `delete_planned_payment`
 
 Agents authenticate with `MCP_AUTH_TOKEN`; the sidecar holds the API key
 internally. Two distinct secrets, no key leakage.

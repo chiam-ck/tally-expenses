@@ -906,22 +906,24 @@ def next_recur_id() -> str:
 
 
 def create_recurring(data: dict) -> str:
-    recur_id = next_recur_id()
-    db.execute(
-        """
-        INSERT INTO recurring
-            (recur_id, name, account_id, flow, category, amount, currency,
-             day_of_month, charge_type, frequency, month_of_year, active, start_date,
-             end_date, note, external_pipeline)
-        VALUES
-            (%(recur_id)s, %(name)s, %(account_id)s, %(flow)s, %(category)s,
-             %(amount)s, %(currency)s, %(day_of_month)s, %(charge_type)s, %(frequency)s,
-             %(month_of_year)s, %(active)s, %(start_date)s, %(end_date)s,
-             %(note)s, %(external_pipeline)s)
-        """,
-        {"recur_id": recur_id, **data},
-    )
-    return recur_id
+    with db.transaction():
+        db.execute("LOCK TABLE recurring IN SHARE ROW EXCLUSIVE MODE")
+        recur_id = next_recur_id()
+        db.execute(
+            """
+            INSERT INTO recurring
+                (recur_id, name, account_id, flow, category, amount, currency,
+                 day_of_month, charge_type, frequency, month_of_year, active, start_date,
+                 end_date, note, external_pipeline)
+            VALUES
+                (%(recur_id)s, %(name)s, %(account_id)s, %(flow)s, %(category)s,
+                 %(amount)s, %(currency)s, %(day_of_month)s, %(charge_type)s, %(frequency)s,
+                 %(month_of_year)s, %(active)s, %(start_date)s, %(end_date)s,
+                 %(note)s, %(external_pipeline)s)
+            """,
+            {"recur_id": recur_id, **data},
+        )
+        return recur_id
 
 
 def update_recurring(recur_id: str, data: dict) -> int:
