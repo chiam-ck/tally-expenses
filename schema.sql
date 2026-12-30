@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS recurring (
   start_date   date,
   end_date     date,
   note         text DEFAULT '',
+  frequency    text NOT NULL DEFAULT 'monthly',
+  month_of_year int,
+  charge_type  text NOT NULL DEFAULT 'MRC'
+    CHECK (charge_type = 'MRC' OR (charge_type = 'OTC' AND start_date IS NOT NULL)),
   external_pipeline boolean NOT NULL DEFAULT false
 );
 

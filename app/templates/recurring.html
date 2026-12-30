@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}{{ app_name }} — Recurring{% endblock %}
+{% block title %}{{ app_name }} — Planned Payments{% endblock %}
 {% block main_class %}dash{% endblock %}
 {% block content %}
 <h1>Settings</h1>
 {% include "_settings_tabs.html" %}
 
 <div class="dash-head">
-  <h2 style="margin:0">Recurring charges</h2>
-  <span class="pill">{{ items | length }} templates</span>
+  <h2 style="margin:0">Planned Payments</h2>
+  <span class="pill">{{ items | length }} payments</span>
 </div>
-<p class="note">Auto-posted to the ledger by the daily poster (05:00) unless marked <b>Email pipeline</b>. Email-pipeline items stay in the projected month but are not posted by Tally. Monthly fires every month on the chosen day; yearly fires once, in the chosen month; every-30-days renews 30 days after the last subscription date (good for SaaS/Netflix). Day 30/31 falls back to month-end in short months.</p>
+<p class="note">One-time payments are due once on the payment date. Recurring payments repeat monthly, yearly or every 30 days. In short months, days past month-end fall on the last day. Tally posts due payments at 05:00. Email pipeline payments appear in the forecast only.</p></p>
 
 <div class="rec-list">
 {% for r in items %}
@@ -21,14 +21,19 @@
     <div class="rec-meta muted">{{ r.account_id }} · {{ r.category }} · {{ r.flow }}</div>
     <div class="rec-sched">
       {% if r.external_pipeline %}<span class="tag freq-30">Email pipeline · projection only</span>{% endif %}
-      {% if r.frequency == 'yearly' %}
-        <span class="tag freq-y">Yearly</span> {{ r.day_of_month }} {{ months[r.month_of_year - 1][1] if r.month_of_year else '?' }}
-      {% elif r.frequency == 'every30' %}
-        <span class="tag freq-30">Every 30 days</span> last {{ r.start_date }}
+      {% if r.charge_type == 'OTC' %}
+        <span class="tag freq-y">One-time (OTC)</span> {{ r.start_date }}
       {% else %}
-        <span class="tag freq-m">Monthly</span> day {{ r.day_of_month }}
+        <span class="tag freq-m">Recurring (MRC)</span>
+        {% if r.frequency == 'yearly' %}
+          <span class="tag freq-y">Yearly</span> {{ r.day_of_month }} {{ months[r.month_of_year - 1][1] if r.month_of_year else '?' }}
+        {% elif r.frequency == 'every30' %}
+          <span class="tag freq-30">Every 30 days</span> last {{ r.start_date }}
+        {% else %}
+          <span class="tag freq-m">Monthly</span> day {{ r.day_of_month }}
+        {% endif %}
+        {% if r.next_due %}<span class="muted">· next {{ r.next_due }}</span>{% endif %}
       {% endif %}
-      {% if r.next_due %}<span class="muted">· next {{ r.next_due }}</span>{% endif %}
     </div>
     {% if r.external_pipeline %}<div class="rec-note muted">The email expense pipeline logs this charge. Tally will not auto-post it.</div>{% endif %}
     {% if r.note %}<div class="rec-note muted">{{ r.note }}</div>{% endif %}
@@ -44,11 +49,11 @@
     </div>
   </div>
 {% else %}
-  <p class="muted">No recurring templates yet — add one below.</p>
+  <p class="muted">No planned payments yet — add one below.</p>
 {% endfor %}
 </div>
 
-<h2 id="form">{% if editing %}Edit “{{ editing.name }}” ({{ editing.recur_id }}){% else %}Add a recurring charge{% endif %}</h2>
+<h2 id="form">{% if editing %}Edit “{{ editing.name }}” ({{ editing.recur_id }}){% else %}Add a planned payment{% endif %}</h2>
 <form class="card" method="post"
       action="{% if editing %}/settings/recurring/{{ editing.recur_id }}/update{% else %}/settings/recurring/create{% endif %}">
   <div class="filter-grid">
@@ -85,6 +90,13 @@
       </select>
     </div>
     <div class="field">
+      <label for="r-type">Charge type</label>
+      <select id="r-type" name="charge_type">
+        <option value="MRC">Recurring (MRC)</option>
+        <option value="OTC" {% if editing and editing.charge_type == 'OTC' %}selected{% endif %}>One-time (OTC)</option>
+      </select>
+    </div>
+    <div class="field">
       <label for="r-frequency">Frequency</label>
       <select id="r-frequency" name="frequency">
         <option value="monthly" {% if not editing or editing.frequency == 'monthly' %}selected{% endif %}>Monthly</option>
@@ -109,7 +121,7 @@
     </div>
     <div class="field">
       <label for="r-end">End date (optional)</label>
-      <input type="date" id="r-end" name="end_date" value="{{ editing.end_date if editing and editing.end_date else '' }}">
+      <input type="date" id="r-end" name="end_date" value="{{ editing.end_date if editing and editing.charge_type != 'OTC' and editing.end_date else '' }}">
     </div>
     <div class="field" style="grid-column: 1 / -1">
       <label for="r-note">Note</label>
@@ -123,7 +135,7 @@
     </div>
   </div>
   <div class="filter-actions">
-    <button type="submit">{% if editing %}Save changes{% else %}Add recurring{% endif %}</button>
+    <button type="submit">{% if editing %}Save changes{% else %}Add payment{% endif %}</button>
     {% if editing %}<a class="btn-link" href="/settings/recurring">Cancel</a>{% endif %}
   </div>
 </form>
@@ -132,23 +144,28 @@
 {% block scripts %}
 <script>
 (function () {
+  const type = document.getElementById('r-type');
+  const end = document.getElementById('r-end');
   const freq = document.getElementById('r-frequency');
-  const moy = document.getElementById('moy-field');
-  const domField = document.getElementById('dom-field');
   const dom = document.getElementById('r-dom');
   const start = document.getElementById('r-start');
   const startLabel = document.getElementById('r-start-label');
   const startHint = document.getElementById('r-start-hint');
   function sync() {
-    const every30 = freq.value === 'every30';
-    moy.style.display = (freq.value === 'yearly') ? '' : 'none';
-    // every-30-days uses the last subscription date as the anchor, not a fixed day.
-    domField.style.display = every30 ? 'none' : '';
-    dom.required = !every30;
-    start.required = every30;
-    startLabel.textContent = every30 ? 'Last subscription date' : 'Start date';
+    const once = type.value === 'OTC';
+    const every30 = !once && freq.value === 'every30';
+    for (const field of [freq, end, dom, document.getElementById('r-moy')]) {
+      field.disabled = once || (field === dom && every30) ||
+        (field.id === 'r-moy' && freq.value !== 'yearly');
+      field.closest('.field').style.display = field.disabled ? 'none' : '';
+    }
+    dom.required = !dom.disabled;
+    start.required = once || every30;
+    startLabel.textContent = once ? 'Payment date' :
+      every30 ? 'Last subscription date' : 'Start date';
     startHint.style.display = every30 ? '' : 'none';
   }
+  type.addEventListener('change', sync);
   freq.addEventListener('change', sync);
   sync();
 })();

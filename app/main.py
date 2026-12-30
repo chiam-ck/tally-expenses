@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
     db.open_pool()
     try:
         queries.ensure_fx_schema()  # additive: create + seed fx_rates if missing
-        queries.ensure_recurring_schema()  # additive: frequency + month_of_year
+        queries.ensure_recurring_schema()
     except Exception as exc:  # noqa: BLE001
         log.warning("schema ensure failed: %s", exc)
     scheduler = None
@@ -545,7 +545,7 @@ def account_delete(account_id: str):
     refs = queries.account_reference_counts(account_id)
     if refs and (refs["txns"] or refs["bals"] or refs["recs"]):
         msg = (f"Can't delete {account_id} — referenced by {refs['txns']} txns, "
-               f"{refs['bals']} balances, {refs['recs']} recurring. Deactivate instead.")
+               f"{refs['bals']} balances, {refs['recs']} planned payments. Deactivate instead.")
         return RedirectResponse(url=f"/settings/accounts?err={quote(msg)}", status_code=303)
     queries.delete_account(account_id)
     return RedirectResponse(url="/settings/accounts", status_code=303)
@@ -571,6 +571,9 @@ def _parse_recurring_form(form, allow_existing_inactive: str | None = None) -> d
     flow = form.get("flow") or "expense"
     if flow not in ("expense", "income", "transfer"):
         flow = "expense"
+    charge_type = form.get("charge_type", "MRC")
+    if charge_type not in ("OTC", "MRC"):
+        raise HTTPException(status_code=400, detail="invalid charge type")
     frequency = form.get("frequency") or "monthly"
     if frequency not in ("monthly", "yearly", "every30"):
         frequency = "monthly"
@@ -582,7 +585,16 @@ def _parse_recurring_form(form, allow_existing_inactive: str | None = None) -> d
     start_date = (form.get("start_date") or "").strip() or None
     moy = None
 
-    if frequency == "every30":
+    end_date = (form.get("end_date") or "").strip() or None
+    if charge_type == "OTC":
+        try:
+            due = date.fromisoformat(start_date or "")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="valid payment date required")
+        # Keep the legacy calendar fields safe for older readers.
+        start_date = end_date = due.isoformat()
+        dom, frequency = due.day, "monthly"
+    elif frequency == "every30":
         # The "last subscription date" is the anchor; renewals fall every 30 days.
         if not start_date:
             raise HTTPException(
@@ -612,11 +624,12 @@ def _parse_recurring_form(form, allow_existing_inactive: str | None = None) -> d
         "amount": _to_decimal(form.get("amount")),
         "currency": currency,
         "day_of_month": dom,
+        "charge_type": charge_type,
         "frequency": frequency,
         "month_of_year": moy,
         "active": bool(form.get("active")),
         "start_date": start_date,
-        "end_date": (form.get("end_date") or "").strip() or None,
+        "end_date": end_date,
         "note": (form.get("note") or "").strip(),
         "external_pipeline": bool(form.get("external_pipeline")),
     }
@@ -658,7 +671,7 @@ async def recurring_create(request: Request):
 async def recurring_update(request: Request, recur_id: str):
     existing = queries.get_recurring(recur_id)
     if not existing:
-        raise HTTPException(status_code=404, detail="recurring not found")
+        raise HTTPException(status_code=404, detail="planned payment not found")
     form = await request.form()
     queries.update_recurring(
         recur_id,

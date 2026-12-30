@@ -6,6 +6,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
+from .schedules import is_due
 from . import db
 from .db import SGT
 
@@ -379,31 +380,9 @@ def delete_transaction(txn_id: str) -> int:
 
 # ── dashboard metrics ───────────────────────────────────────────────────────
 
-EVERY_N_DAYS = 30  # cadence for every30 recurring frequency
-
-
-def _month_end_day(day_of_month: int, year: int, month: int) -> int:
-    """Clamp a day to the last day of short months (e.g. 31 → 30/28)."""
-    return min(day_of_month, calendar.monthrange(year, month)[1])
-
-
-def _recurring_is_due(r: dict, target: date) -> bool:
-    """Whether a recurring template should post on ``target`` (mirrors jobs.is_due)."""
-    freq = r.get("frequency") or "monthly"
-    if freq == "every30":
-        anchor = r.get("start_date")
-        if not anchor:
-            return False
-        diff = (target - anchor).days
-        return diff > 0 and diff % EVERY_N_DAYS == 0
-    if freq == "yearly" and target.month != r.get("month_of_year"):
-        return False
-    return target.day == _month_end_day(r["day_of_month"], target.year, target.month)
-
-
 def upcoming_recurring_sgd(today: date, month_end: date,
                            rates: dict[str, Decimal]) -> Decimal:
-    """Sum of recurring expenses (SGD-equivalent) due between today+1 and
+    """Sum of planned expenses (SGD-equivalent) due between today+1 and
     month_end inclusive. Walks each day and checks every active recurring
     whose window overlaps the future period."""
     from datetime import timedelta
@@ -411,7 +390,7 @@ def upcoming_recurring_sgd(today: date, month_end: date,
     rows = db.query(
         """
         SELECT recur_id, account_id, flow, category, amount, currency,
-               day_of_month, frequency, month_of_year, start_date, end_date
+               day_of_month, charge_type, frequency, month_of_year, start_date, end_date
         FROM recurring
         WHERE active
           AND flow = 'expense'
@@ -426,7 +405,7 @@ def upcoming_recurring_sgd(today: date, month_end: date,
     d = today + timedelta(days=1)
     while d <= month_end:
         for r in rows:
-            if _recurring_is_due(r, d):
+            if is_due(r, d):
                 total += (d2(r["amount"]) *
                           rates.get(r["currency"], Decimal("1")))
         d += timedelta(days=1)
@@ -861,7 +840,7 @@ def active_recurring(today: date) -> list[dict]:
     return db.query(
         """
         SELECT recur_id, name, account_id, flow, category, amount, currency,
-               day_of_month, frequency, month_of_year, start_date, end_date,
+               day_of_month, charge_type, frequency, month_of_year, start_date, end_date,
                external_pipeline
         FROM recurring
         WHERE active
@@ -889,13 +868,18 @@ def ensure_recurring_schema() -> None:
         "ALTER TABLE recurring ADD COLUMN IF NOT EXISTS "
         "external_pipeline boolean NOT NULL DEFAULT false"
     )
+    db.execute(
+        "ALTER TABLE recurring ADD COLUMN IF NOT EXISTS "
+        "charge_type text NOT NULL DEFAULT 'MRC' "
+        "CHECK (charge_type = 'MRC' OR (charge_type = 'OTC' AND start_date IS NOT NULL))"
+    )
 
 
 def list_recurring() -> list[dict]:
     return db.query(
         """
         SELECT recur_id, name, account_id, flow, category, amount, currency,
-               day_of_month, frequency, month_of_year, active, start_date,
+               day_of_month, charge_type, frequency, month_of_year, active, start_date,
                end_date, note, external_pipeline
         FROM recurring
         ORDER BY active DESC, frequency, recur_id
@@ -907,7 +891,7 @@ def get_recurring(recur_id: str) -> dict | None:
     return db.query_one(
         """
         SELECT recur_id, name, account_id, flow, category, amount, currency,
-               day_of_month, frequency, month_of_year, active, start_date,
+               day_of_month, charge_type, frequency, month_of_year, active, start_date,
                end_date, note, external_pipeline
         FROM recurring WHERE recur_id = %(id)s
         """,
@@ -927,11 +911,11 @@ def create_recurring(data: dict) -> str:
         """
         INSERT INTO recurring
             (recur_id, name, account_id, flow, category, amount, currency,
-             day_of_month, frequency, month_of_year, active, start_date,
+             day_of_month, charge_type, frequency, month_of_year, active, start_date,
              end_date, note, external_pipeline)
         VALUES
             (%(recur_id)s, %(name)s, %(account_id)s, %(flow)s, %(category)s,
-             %(amount)s, %(currency)s, %(day_of_month)s, %(frequency)s,
+             %(amount)s, %(currency)s, %(day_of_month)s, %(charge_type)s, %(frequency)s,
              %(month_of_year)s, %(active)s, %(start_date)s, %(end_date)s,
              %(note)s, %(external_pipeline)s)
         """,
@@ -946,7 +930,8 @@ def update_recurring(recur_id: str, data: dict) -> int:
         UPDATE recurring SET
             name = %(name)s, account_id = %(account_id)s, flow = %(flow)s,
             category = %(category)s, amount = %(amount)s, currency = %(currency)s,
-            day_of_month = %(day_of_month)s, frequency = %(frequency)s,
+            day_of_month = %(day_of_month)s, charge_type = %(charge_type)s,
+            frequency = %(frequency)s,
             month_of_year = %(month_of_year)s, active = %(active)s,
             start_date = %(start_date)s, end_date = %(end_date)s, note = %(note)s,
             external_pipeline = %(external_pipeline)s

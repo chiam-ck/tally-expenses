@@ -80,7 +80,7 @@
       <div class="t-foot">spent + upcoming + burn × {{ m.days_remaining }}d</div>
       <div class="tooltip-breakdown">
         <div class="tt-row"><span>Already spent</span><span>{{ m.total_expenses_sgd | money }}</span></div>
-        <div class="tt-row"><span>Upcoming recurring</span><span>{{ m.projected_upcoming | money }}</span></div>
+        <div class="tt-row"><span>Upcoming planned payments</span><span>{{ m.projected_upcoming | money }}</span></div>
         <div class="tt-row"><span>Burn × {{ m.days_remaining }}d ({{ m.avg_daily_burn | money }}/day)</span><span>{{ m.projected_burn | money }}</span></div>
       </div>
     </div>

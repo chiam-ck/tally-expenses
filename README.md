@@ -1,7 +1,7 @@
 # Tally — personal expense & cash tracker
 
 > *Your money, counted.* A self-hosted FastAPI app that replaces the spreadsheet.
-> Dashboard, natural-language logging, multi-currency FX, recurring charges,
+> Dashboard, natural-language logging, multi-currency FX, planned payments (one-time and recurring),
 > and an MCP sidecar so your AI agent can log expenses too.
 
 Runs on your own machine, backed by your own Postgres, accessible only over
@@ -83,6 +83,20 @@ access — no login cookie needed.
 | Weekly digest | Mon 07:00 | Emails a dashboard summary via Resend (optional) |
 
 All idempotent. All fail-soft — a dead FX source keeps the last known rates.
+
+## Planned Payments
+
+Settings → Planned Payments keeps the existing `/settings/recurring` route.
+One-time (OTC) uses a single payment date. Recurring (MRC) supports monthly,
+yearly and every-30-day schedules. The dashboard adds active expenses due
+from tomorrow through month-end, including email-managed payments. Only
+Tally-managed payments are posted by the daily job.
+
+On startup, `ensure_recurring_schema()` adds `recurring.charge_type` with
+default `MRC`. Existing schedules retain their IDs, dates and posting settings.
+Review bounded schedules individually before reclassifying any as OTC.
+OTC uses `start_date` as its exact due date. The form also sets the legacy
+end date to that day so older posters respect the same window.
 
 ## Agent access (MCP)
 

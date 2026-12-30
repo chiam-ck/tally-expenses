@@ -5,7 +5,6 @@ rollover writes ONLY to ``balances`` (a stock carry-forward, not a flow).
 """
 from __future__ import annotations
 
-import calendar
 import logging
 import os
 from datetime import date, datetime, timedelta
@@ -14,38 +13,13 @@ import httpx
 
 from . import fx, queries
 from .db import SGT
+from .schedules import EVERY_N_DAYS, is_due, month_end_day
 
 log = logging.getLogger("expenses.jobs")
-
-EVERY_N_DAYS = 30  # cadence for the "every30" frequency (SaaS/Netflix-style subs)
 
 
 def _today():
     return datetime.now(SGT).date()
-
-
-def _month_end_day(day_of_month: int, year: int, month: int) -> int:
-    """Clamp a chosen day to the last day of short months (e.g. 31 → 30/28)."""
-    return min(day_of_month, calendar.monthrange(year, month)[1])
-
-
-def is_due(r: dict, today: date) -> bool:
-    """Whether a recurring template should post on ``today``.
-
-    monthly  → every month on day_of_month (clamped to month-end)
-    yearly   → once a year, in month_of_year on day_of_month
-    every30  → every 30 days counted from start_date (the last subscription date)
-    """
-    freq = r.get("frequency") or "monthly"
-    if freq == "every30":
-        anchor = r.get("start_date")
-        if not anchor:
-            return False
-        diff = (today - anchor).days
-        return diff > 0 and diff % EVERY_N_DAYS == 0
-    if freq == "yearly" and today.month != r.get("month_of_year"):
-        return False
-    return today.day == _month_end_day(r["day_of_month"], today.year, today.month)
 
 
 def next_due(
@@ -53,10 +27,15 @@ def next_due(
 ) -> date | None:
     """Estimated next renewal/post date from ``today``.
 
-    By default, a renewal due today is returned. The recurring settings screen
+    By default, a renewal due today is returned. The Planned Payments screen
     passes ``strictly_after=True`` so its list starts with the next upcoming
     event rather than one that is already due.
     """
+    start = r.get("start_date")
+    if r.get("charge_type") == "OTC":
+        if start and (start > today or (start == today and not strictly_after)):
+            return start if is_due(r, start) else None
+        return None
     freq = r.get("frequency") or "monthly"
     end = r.get("end_date")
     cand: date | None = None
@@ -76,21 +55,19 @@ def next_due(
                 cand = today + timedelta(days=days_until)
     else:
         # Walk forward month by month (≤12 steps) until the day matches.
-        y, m = today.year, today.month
+        first = max(today, start or today)
+        y, m = first.year, first.month
         for _ in range(13):
             if freq != "yearly" or m == r.get("month_of_year"):
-                d = _month_end_day(r["day_of_month"], y, m)
+                d = month_end_day(r["day_of_month"], y, m)
                 c = date(y, m, d)
-                if c > today or (c == today and not strictly_after):
+                if c >= first and (c > today or not strictly_after):
                     cand = c
                     break
             m += 1
             if m > 12:
                 m, y = 1, y + 1
 
-    start = r.get("start_date")
-    if cand and start and cand < start:
-        cand = start
     if cand and end and cand > end:
         return None
     return cand
@@ -172,7 +149,7 @@ def _notify_recurring(r: dict) -> None:
             webhook_url,
             json={
                 "content": (
-                    f"📅 Recurring: ${r['amount']:,.2f} {r['name']}"
+                    f"📅 Planned payment: {r['currency']} {r['amount']:,.2f} {r['name']}"
                     f" → {r['category']} ({r['account_id']})"
                 ),
             },
