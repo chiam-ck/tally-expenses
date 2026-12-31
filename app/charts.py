@@ -235,6 +235,49 @@ def comparison_line_chart(current: list,
     )
 
 
+# ── optional forward cash scenario ───────────────────────────────────────
+
+def cash_forecast_chart(points: list[dict], width: int = 760, height: int = 240) -> str:
+    """Dashed forward-only cash path with an actual anchor and planned-payment markers."""
+    if len(points) < 2:
+        return _empty(width, height)
+    left, right, top, bottom = 78, 22, 20, 40
+    values = [_f(p["balance"]) for p in points]
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or max(abs(hi) * .05, 1)
+    lo -= span * .08
+    hi += span * .08
+    def x(i):
+        return left + (width-left-right) * i / (len(points)-1)
+    def y(value):
+        return top + (height-top-bottom) * (hi-value)/(hi-lo)
+    parts = [f'<svg viewBox="0 0 {width} {height}" class="chart forecast-chart" role="img" aria-label="Projected combined liquid cash in SGD" preserveAspectRatio="xMidYMid meet">']
+    for frac in (0, .25, .5, .75, 1):
+        v = hi-(hi-lo)*frac
+        py = y(v)
+        parts.append(f'<line x1="{left}" y1="{py:.1f}" x2="{width-right}" y2="{py:.1f}" class="chart-grid"/>')
+        parts.append(f'<text x="{left-9}" y="{py+4:.1f}" class="chart-axis" text-anchor="end">{_money(v)}</text>')
+    if lo < 0 < hi:
+        parts.append(f'<line x1="{left}" y1="{y(0):.1f}" x2="{width-right}" y2="{y(0):.1f}" stroke="#f87171" stroke-dasharray="3,3"/>')
+    coords = " ".join(f"{x(i):.1f},{y(v):.1f}" for i,v in enumerate(values))
+    parts.append(f'<polyline points="{coords}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round"/>')
+    stride = max(1, math.ceil((len(points)-1)/4))
+    labels = {0, len(points)-1, *range(stride, len(points)-stride//2, stride)}
+    for i, p in enumerate(points):
+        px, py = x(i), y(values[i])
+        day = p["date"].strftime("%d %b").lstrip("0")
+        if i in labels:
+            anchor = "start" if i == 0 else "end" if i == len(points)-1 else "middle"
+            parts.append(f'<text x="{px:.1f}" y="{height-18}" class="chart-axis" text-anchor="{anchor}">{day}</text>')
+        color = "#3b82f6" if i == 0 else "#f59e0b"
+        radius = 4 if i in (0, len(points)-1) or p["planned"] else 2
+        kind = "Actual" if i == 0 else "Projected"
+        paid = f'; scheduled S${p["planned"]:,.2f}' if p["planned"] else ""
+        parts.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{radius}" fill="{color}"><title>{day}: {kind} S${p["balance"]:,.2f}{paid}</title></circle>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
 # ── donut: spend by category ────────────────────────────────────────────────
 
 def _polar(cx: float, cy: float, r: float, deg: float) -> tuple[float, float]:

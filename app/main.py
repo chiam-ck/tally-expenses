@@ -24,7 +24,7 @@ from urllib.parse import quote, urlencode
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, charts, db, fx, jobs, llm, queries
+from . import auth, charts, db, forecast, fx, jobs, llm, queries
 from .db import SGT
 from .transaction_ids import make_txn_id
 
@@ -190,7 +190,8 @@ def _dashboard_display_metrics(metrics: dict) -> dict:
 
 
 @app.get("/", response_class=HTMLResponse)
-def page_dashboard(request: Request, month: str = ""):
+def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
+                   daily_spend: str = "", forecast_end: str = ""):
     t = today()
     m = _dashboard_display_metrics(queries.dashboard(t))
     fx = m["fx_rate"]
@@ -306,13 +307,45 @@ def page_dashboard(request: Request, month: str = ""):
 
     fx_detail = queries.fx_rates_detail()
     fx_updated = max((r["updated_at"] for r in fx_detail), default=None)
-    return templates.TemplateResponse(
+    # The scenario is deliberately opt-in. Save only the daily assumption,
+    # not a transaction, and keep the original historical chart unchanged.
+    show_forecast = forecast_view == "1"
+    try:
+        saved_spend = forecast.parse_daily_spend(request.cookies.get("tally_forecast_spend", "125"))
+    except ValueError:
+        saved_spend = forecast.DEFAULT_DAILY_SPEND
+    rate = saved_spend
+    end_date = forecast.default_end(t)
+    scenario = forecast_svg = None
+    forecast_error = ""
+    valid_rate = False
+    try:
+        if daily_spend:
+            rate = forecast.parse_daily_spend(daily_spend)
+            valid_rate = True
+        if show_forecast:
+            if forecast_end:
+                end_date = forecast.parse_end(forecast_end, t)
+            scheduled = queries.upcoming_recurring_daily(t, end_date, queries.get_fx_rates())
+            scenario = forecast.project(t, end_date, m["net_cash"]["combined_sgd"], rate, scheduled)
+            forecast_svg = charts.cash_forecast_chart(scenario["points"])
+    except ValueError as exc:
+        forecast_error = str(exc)
+    response = templates.TemplateResponse(
         "dashboard.html",
         base_ctx(request, m=m, nw_svg=nw_svg,
                  bars_svg=bars_svg, cat_legend=cat_legend, fx_updated=fx_updated,
                  cur_month=cur_month_label, prev_month_str=prev_month_str,
-                 next_month_str=next_month_str, show_next=show_next),
+                 next_month_str=next_month_str, show_next=show_next,
+                 month_selection=month, show_forecast=show_forecast, daily_spend=rate,
+                 forecast_end=end_date.isoformat(), forecast=scenario, forecast_svg=forecast_svg,
+                 forecast_error=forecast_error, forecast_min=(t + timedelta(days=1)).isoformat(),
+                 forecast_max=(t + timedelta(days=forecast.MAX_FORECAST_DAYS)).isoformat()),
     )
+    if valid_rate:
+        response.set_cookie("tally_forecast_spend", str(rate), max_age=365*86400,
+                            httponly=True, samesite="lax", secure=request.url.scheme == "https")
+    return response
 
 
 @app.get("/history", response_class=HTMLResponse)

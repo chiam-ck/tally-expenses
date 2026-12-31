@@ -98,6 +98,18 @@ Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
 
+### Optional dashboard cash forecast (v1.14.0)
+
+Select **Show cash forecast** underneath the actual liquid-cash chart. The
+scenario starts at today's combined SGD liquid cash, deducts upcoming planned
+expenses (including external-pipeline OTC/MRC schedules) on their due dates,
+and deducts a configurable daily unplanned allowance from tomorrow onwards.
+The default is S$125/day, through the next 24th, and the end date can be
+changed up to 90 days ahead. The daily assumption is remembered in the browser
+cookie; the forecast is off by default. No future income, transfers or
+transactions are created or assumed. Existing actual spend and historical
+balance charts remain unchanged.
+
 ### Planned Payments API (v1.13.0)
 
 Use the existing API key or MCP token. The JSON API does not need a browser

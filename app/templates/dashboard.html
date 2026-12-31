@@ -38,6 +38,33 @@
     </div>
   </div>
   <div class="hero-chart">{{ nw_svg | safe }}</div>
+  <div class="forecast-panel">
+    <form method="get" action="/" class="forecast-form">
+      {% if month_selection %}<input type="hidden" name="month" value="{{ month_selection }}">{% endif %}
+      {% if show_forecast %}
+      <label>Unplanned spend / day (SGD)<input type="number" name="daily_spend" min="0" max="100000" step="0.01" required value="{{ daily_spend }}"></label>
+      <label>Forecast through<input type="date" name="forecast_end" min="{{ forecast_min }}" max="{{ forecast_max }}" required value="{{ forecast_end }}"></label>
+      <button type="submit" name="forecast_view" value="1">Apply</button>
+      <button type="submit" name="forecast_view" value="0" formnovalidate>Hide forecast</button>
+      {% else %}
+      <button type="submit" name="forecast_view" value="1" aria-expanded="false">Show cash forecast</button>
+      {% endif %}
+    </form>
+    {% if forecast_error %}<p role="alert" class="forecast-error">{{ forecast_error }}</p>{% endif %}
+    {% if show_forecast and forecast %}
+    <section aria-label="Cash forecast" class="forecast-results">
+      <div class="hero-label">Projected cash · {{ forecast.end.strftime('%d %b %Y') }}</div>
+      <div class="forecast-balance {% if forecast.ending_balance < 0 %}neg{% endif %}">S${{ forecast.ending_balance | money }}</div>
+      <div class="forecast-breakdown">
+        <span>Unplanned <b>−S${{ forecast.unplanned_total | money }}</b> ({{ forecast.days }}d × S${{ daily_spend | money }})</span>
+        <span>Planned payments <b>−S${{ forecast.planned_total | money }}</b></span>
+      </div>
+      <div class="forecast-legend"><span><i class="swatch sgd"></i> Actual now</span><span><i class="forecast-dash"></i> Forecast (planned + daily unplanned)</span></div>
+      {{ forecast_svg | safe }}
+      <p class="note">Starts from current combined liquid cash. Only future planned expenses and assumed daily spend are deducted; no unposted income is assumed. Forecast does not create or alter transactions.</p>
+    </section>
+    {% endif %}
+  </div>
 </section>
 
 <!-- ranked category spend list (replaces donut) -->

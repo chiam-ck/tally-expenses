@@ -374,6 +374,19 @@ body { padding-bottom: 80px; }
 .swatch.sgd { background: #3b82f6; }
 .swatch.myr { background: #22d3ee; }
 .hero-chart { margin: 6px -8px 0; }
+.forecast-panel { border-top: 1px solid var(--border); padding: 14px 0; }
+.forecast-form { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.forecast-form label { display: flex; flex-direction: column; gap: 5px; font-size: .78rem; color: var(--muted); }
+.forecast-form label input { width: auto; max-width: 100%; min-width: 0; }
+.forecast-form button { min-height: 38px; padding: 8px 13px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--chip-bg); cursor: pointer; }
+.forecast-form button:hover { border-color: var(--accent); }
+.forecast-results { margin-top: 18px; }
+.forecast-balance { color: #f59e0b; font-size: 1.8rem; font-weight: 750; font-variant-numeric: tabular-nums; margin: 5px 0; }
+.forecast-breakdown, .forecast-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted); font-size: .8rem; margin: 8px 0; }
+.forecast-breakdown b { color: var(--text); }
+.forecast-dash { display: inline-block; width: 16px; border-top: 2px dashed #f59e0b; vertical-align: middle; }
+.forecast-error { color: #f87171; }
+
 
 /* month-on-month navigation  */
 .month-nav { display: flex; align-items: center; gap: 10px; margin-top: 8px; }

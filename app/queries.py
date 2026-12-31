@@ -380,11 +380,10 @@ def delete_transaction(txn_id: str) -> int:
 
 # ── dashboard metrics ───────────────────────────────────────────────────────
 
-def upcoming_recurring_sgd(today: date, month_end: date,
-                           rates: dict[str, Decimal]) -> Decimal:
-    """Sum of planned expenses (SGD-equivalent) due between today+1 and
-    month_end inclusive. Walks each day and checks every active recurring
-    whose window overlaps the future period."""
+def upcoming_recurring_daily(today: date, month_end: date,
+                             rates: dict[str, Decimal]) -> dict[date, Decimal]:
+    """Future planned expenses by due date, including external-pipeline items.
+    Uses the same schedule rules as the poster and does not create ledger entries."""
     from datetime import timedelta
 
     rows = db.query(
@@ -401,16 +400,27 @@ def upcoming_recurring_sgd(today: date, month_end: date,
         {"today": today, "month_end": month_end},
     )
 
-    total = Decimal("0.00")
+    totals = {}
     d = today + timedelta(days=1)
     while d <= month_end:
+        total = Decimal("0.00")
         for r in rows:
             if is_due(r, d):
                 total += (d2(r["amount"]) *
                           rates.get(r["currency"], Decimal("1")))
+        if total:
+            totals[d] = total
         d += timedelta(days=1)
 
-    return total.quantize(TWO)
+    return totals
+
+
+
+def upcoming_recurring_sgd(today: date, month_end: date,
+                           rates: dict[str, Decimal]) -> Decimal:
+    """SGD-equivalent planned expense total; today excluded."""
+    return sum(upcoming_recurring_daily(today, month_end, rates).values(),
+               Decimal("0.00")).quantize(TWO)
 
 
 def category_spend_rows(month_start: date, month_end: date) -> list[dict]:
