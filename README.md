@@ -98,7 +98,7 @@ Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
 
-### Calendar-month dashboard and payday forecast (v1.15.0)
+### Calendar-month dashboard and payday forecast (v1.15.1)
 
 The current and previous calendar months remain aligned by day of month. Select
 **Show cash forecast** to overlay the amber projected cash line on the same
@@ -107,10 +107,12 @@ The forecast anchors to today's combined SGD liquid cash and subtracts future
 planned expenses (including email-managed OTC/MRC) and the fixed daily
 unplanned allowance through the next 25th, including payday itself. The default
 is S$125/day, remembered in a browser cookie. On the 25th the next payday is
-in the following month. The projection tile uses the identical cutoff, planned
-total and fixed rate: actual calendar-month-to-date spending + those two future
-amounts. Actual average daily burn, historical balances and spending charts
-remain actuals; the overlay is off by default. No future income, transfers or
+in the following month. The permanently visible projected cash tile shows
+the same future liquid balance (today's cash minus planned and fixed unplanned
+expenses), with the deductions visible and full details in its tooltip. The
+rate can be edited even when the overlay is hidden. Show/hide changes only
+the chart, not the tile. Actual average daily burn, historical balances and
+spending charts remain actuals; the overlay is off by default. No future income, transfers or
 transactions are created or assumed. The legacy dashboard JSON fields for
 calendar-month extrapolation remain unchanged for API clients.
 

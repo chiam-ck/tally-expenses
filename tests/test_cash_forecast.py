@@ -85,14 +85,24 @@ class CashForecastTests(TestCase):
             self.assertNotIn('class="chart forecast-chart"',off.text)
             planned.assert_called_once_with(today,date(2027,1,25),{"SGD":D(1)})
             # Tile is available even when the optional line is hidden.
-            self.assertIn("Projected spend · 25 Jan",off.text)
-            self.assertIn("3,667.71",off.text)  # 200 MTD + 342.71 + 25 × 125
+            self.assertIn("Projected cash · 25 Jan 2027",off.text)
+            self.assertIn('name="daily_spend"',off.text)
+            self.assertIn("Fixed unplanned × 25d (125.00/day)",off.text)
+            self.assertIn("Planned −S$342.71",off.text)
+            self.assertIn("Unplanned −S$3,125.00",off.text)
+            self.assertIn("S$6,532.29",off.text)  # 10,000 - 342.71 - 25 × 125
             self.assertIn("6.45",off.text)  # actual burn is still actual
             on=client.get("/?forecast_view=1")
             self.assertEqual(on.status_code,200)
             self.assertIn("6,532.29",on.text)
             self.assertIn("25 Jan 2027",on.text)
-            self.assertIn("3,667.71",on.text)
+            self.assertIn("S$6,532.29",on.text)
+            self.assertNotIn("Projected spend",on.text)
+            self.assertNotIn("forecast-results",on.text)
+            self.assertEqual(on.text.count("Projected cash · 25 Jan 2027"),1)
+            import re
+            tile = r'<div class="tile accent has-tooltip" tabindex="0">.*?</div>\s*</section>'
+            self.assertEqual(re.search(tile,off.text,re.S).group(),re.search(tile,on.text,re.S).group())
             self.assertIn("Fixed unplanned × 25d (125.00/day)",on.text)
             self.assertEqual(on.text.count('class="chart forecast-chart"'),1)
             self.assertIn("December 2026",on.text)
@@ -103,21 +113,25 @@ class CashForecastTests(TestCase):
             custom=client.get("/?forecast_view=1&daily_spend=100&forecast_end=2027-01-16")
             self.assertEqual(custom.status_code,200)
             self.assertIn("7,157.29",custom.text)
-            self.assertIn("3,042.71",custom.text)
+            self.assertIn("S$7,157.29",custom.text)
             self.assertIn("tally_forecast_spend=100.00",custom.headers["set-cookie"])
             hidden=client.get("/?forecast_view=0")
             self.assertNotIn('class="chart forecast-chart"',hidden.text)
-            self.assertIn("3,042.71",hidden.text)
-            again=client.get("/?forecast_view=1")
+            self.assertIn("S$7,157.29",hidden.text)
+            custom_hidden=client.get("/?forecast_view=0&daily_spend=90")
+            self.assertNotIn('class="chart forecast-chart"',custom_hidden.text)
+            self.assertIn("S$7,407.29",custom_hidden.text)
+            self.assertIn('value="90.00"',custom_hidden.text)
+            again=client.get("/?forecast_view=1&daily_spend=100")
             self.assertIn('value="100.00"',again.text)
             historical=client.get("/?month=2026-11&forecast_view=1")
             self.assertNotIn('class="chart forecast-chart"',historical.text)
             self.assertIn("Show forecast on current month",historical.text)
-            self.assertIn("3,042.71",historical.text)
+            self.assertIn("S$7,157.29",historical.text)
             invalid=client.get("/?forecast_view=1&daily_spend=-1")
             self.assertIn("Daily spend must be",invalid.text)
             self.assertNotIn('class="chart forecast-chart"',invalid.text)
-            self.assertIn("3,042.71",invalid.text)
+            self.assertIn("S$7,157.29",invalid.text)
 
     def test_overlay_february_extension_and_same_day_anchor(self):
         from xml.etree import ElementTree as ET

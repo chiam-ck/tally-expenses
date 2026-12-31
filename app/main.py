@@ -326,7 +326,6 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
             forecast_error = str(exc)
     scheduled = queries.upcoming_recurring_daily(t, end_date, queries.get_fx_rates())
     scenario = forecast.project(t, end_date, m["net_cash"]["combined_sgd"], rate, scheduled)
-    projected_spend = m["total_expenses_sgd"] + scenario["planned_total"] + scenario["unplanned_total"]
     if show_forecast and not forecast_error:
         nw_svg = charts.calendar_cash_forecast_chart(cur_pts, prev_pts, scenario["points"],
                                                     t.replace(day=1), cur_label=cur_month_label,
@@ -338,7 +337,7 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
                  cur_month=cur_month_label, prev_month_str=prev_month_str,
                  next_month_str=next_month_str, show_next=show_next,
                  month_selection=month, show_forecast=show_forecast, daily_spend=rate,
-                 is_current_month=is_current_month, forecast=scenario, projected_spend=projected_spend,
+                 is_current_month=is_current_month, forecast=scenario,
                  forecast_error=forecast_error),
     )
     if valid_rate:

@@ -43,27 +43,17 @@
       {% if month_selection %}<input type="hidden" name="month" value="{{ month_selection }}">{% endif %}
       {% if not is_current_month %}
       <a href="/?forecast_view=1">Show forecast on current month</a>
-      {% elif show_forecast %}
+      {% else %}
       <label>Unplanned spend / day (SGD)<input type="number" name="daily_spend" min="0" max="100000" step="0.01" required value="{{ daily_spend }}"></label>
-      <span class="muted">Through payday · {{ forecast.end.strftime('%d %b %Y') }}</span>
-      <button type="submit" name="forecast_view" value="1">Apply</button>
+      <button type="submit" name="forecast_view" value="{{ '1' if show_forecast else '0' }}">Apply</button>
+      {% if show_forecast %}
       <button type="submit" name="forecast_view" value="0" formnovalidate>Hide forecast</button>
       {% else %}
-      <button type="submit" name="forecast_view" value="1" aria-expanded="false">Show cash forecast</button>
+      <button type="submit" name="forecast_view" value="1">Show cash forecast</button>
+      {% endif %}
       {% endif %}
     </form>
     {% if forecast_error %}<p role="alert" class="forecast-error">{{ forecast_error }}</p>{% endif %}
-    {% if show_forecast and not forecast_error %}
-    <section aria-label="Cash forecast" class="forecast-results">
-      <div class="hero-label">Projected cash · {{ forecast.end.strftime('%d %b %Y') }}</div>
-      <div class="forecast-balance {% if forecast.ending_balance < 0 %}neg{% endif %}">S${{ forecast.ending_balance | money }}</div>
-      <div class="forecast-breakdown">
-        <span>Unplanned <b>−S${{ forecast.unplanned_total | money }}</b> ({{ forecast.days }}d × S${{ daily_spend | money }})</span>
-        <span>Planned payments <b>−S${{ forecast.planned_total | money }}</b></span>
-      </div>
-      <p class="note">The amber line overlays both calendar-month actuals above and begins at today's liquid cash. Forecast deducts only future planned expenses and fixed daily unplanned spend through the 25th; no unposted income is assumed. No transactions are created or altered.</p>
-    </section>
-    {% endif %}
   </div>
 </section>
 
@@ -102,13 +92,15 @@
       <div class="t-foot">actual discretionary</div>
     </div>
     <div class="tile accent has-tooltip" tabindex="0">
-      <div class="t-label">Projected spend · {{ forecast.end.strftime('%d %b') }}</div>
-      <div class="t-value">{{ projected_spend | money }}</div>
-      <div class="t-foot">MTD + future through payday</div>
+      <div class="t-label">Projected cash · {{ forecast.end.strftime('%d %b %Y') }}</div>
+      <div class="t-value forecast-cash-value {% if forecast.ending_balance < 0 %}neg{% endif %}">S${{ forecast.ending_balance | money }}</div>
+      <div class="t-foot">Planned −S${{ forecast.planned_total | money }}</div>
+      <div class="t-foot">Unplanned −S${{ forecast.unplanned_total | money }}</div>
       <div class="tooltip-breakdown">
-        <div class="tt-row"><span>Already spent (MTD)</span><span>{{ m.total_expenses_sgd | money }}</span></div>
-        <div class="tt-row"><span>Upcoming planned payments</span><span>{{ forecast.planned_total | money }}</span></div>
-        <div class="tt-row"><span>Fixed unplanned × {{ forecast.days }}d ({{ daily_spend | money }}/day)</span><span>{{ forecast.unplanned_total | money }}</span></div>
+        <div class="tt-row"><span>Current liquid cash</span><span>S${{ m.net_cash.combined_sgd | money }}</span></div>
+        <div class="tt-row"><span>Upcoming planned payments</span><span>−S${{ forecast.planned_total | money }}</span></div>
+        <div class="tt-row"><span>Fixed unplanned × {{ forecast.days }}d ({{ daily_spend | money }}/day)</span><span>−S${{ forecast.unplanned_total | money }}</span></div>
+        <div class="tt-row"><span>No future income assumed</span></div>
       </div>
     </div>
   </section>
