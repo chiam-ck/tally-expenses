@@ -19,10 +19,10 @@ def parse_daily_spend(value: str) -> Decimal:
 
 
 def default_end(today: date) -> date:
-    """End of the current 25th–24th spending cycle; roll across year boundaries."""
-    if today.day < 24:
-        return today.replace(day=24)
-    return (today.replace(day=28) + timedelta(days=4)).replace(day=24)
+    """Next payday (25th); on payday, forecast to the following 25th."""
+    if today.day < 25:
+        return today.replace(day=25)
+    return (today.replace(day=28) + timedelta(days=4)).replace(day=25)
 
 
 def parse_end(value: str, today: date) -> date:

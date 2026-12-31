@@ -9,9 +9,11 @@ from app import auth, charts, forecast, main, queries
 
 class CashForecastTests(TestCase):
     def test_dates_and_validation(self):
-        self.assertEqual(forecast.default_end(date(2026,12,31)), date(2027,1,24))
-        self.assertEqual(forecast.default_end(date(2027,1,2)), date(2027,1,24))
-        self.assertEqual(forecast.default_end(date(2027,1,24)), date(2027,2,24))
+        self.assertEqual(forecast.default_end(date(2026,12,31)), date(2027,1,25))
+        self.assertEqual(forecast.default_end(date(2027,1,2)), date(2027,1,25))
+        self.assertEqual(forecast.default_end(date(2027,1,24)), date(2027,1,25))
+        self.assertEqual(forecast.default_end(date(2027,1,25)), date(2027,2,25))
+        self.assertEqual(forecast.default_end(date(2027,2,28)), date(2027,3,25))
         self.assertEqual(forecast.parse_daily_spend("0"), D("0.00"))
         self.assertEqual(forecast.parse_daily_spend("125.50"), D("125.50"))
         for val in ("NaN", "Infinity", "-1", "100001", "1.001", "garbage"):
@@ -81,21 +83,64 @@ class CashForecastTests(TestCase):
             self.assertEqual(off.status_code,200)
             self.assertIn("Show cash forecast",off.text)
             self.assertNotIn('class="chart forecast-chart"',off.text)
-            planned.assert_not_called()
+            planned.assert_called_once_with(today,date(2027,1,25),{"SGD":D(1)})
+            # Tile is available even when the optional line is hidden.
+            self.assertIn("Projected spend · 25 Jan",off.text)
+            self.assertIn("3,667.71",off.text)  # 200 MTD + 342.71 + 25 × 125
+            self.assertIn("6.45",off.text)  # actual burn is still actual
             on=client.get("/?forecast_view=1")
             self.assertEqual(on.status_code,200)
-            self.assertIn("6,657.29",on.text)
-            self.assertIn("2027-01-24",on.text)
-            self.assertIn('class="chart forecast-chart"',on.text)
+            self.assertIn("6,532.29",on.text)
+            self.assertIn("25 Jan 2027",on.text)
+            self.assertIn("3,667.71",on.text)
+            self.assertIn("Fixed unplanned × 25d (125.00/day)",on.text)
+            self.assertEqual(on.text.count('class="chart forecast-chart"'),1)
+            self.assertIn("December 2026",on.text)
+            self.assertIn("November 2026",on.text)
+            self.assertIn("Forecast to 25 Jan",on.text)
             self.assertIn("Daily discretionary spend",on.text)
+            # Old custom cutoff query is ignored: payday is the only endpoint.
             custom=client.get("/?forecast_view=1&daily_spend=100&forecast_end=2027-01-16")
             self.assertEqual(custom.status_code,200)
-            self.assertIn("8,057.29",custom.text)
+            self.assertIn("7,157.29",custom.text)
+            self.assertIn("3,042.71",custom.text)
             self.assertIn("tally_forecast_spend=100.00",custom.headers["set-cookie"])
             hidden=client.get("/?forecast_view=0")
             self.assertNotIn('class="chart forecast-chart"',hidden.text)
+            self.assertIn("3,042.71",hidden.text)
             again=client.get("/?forecast_view=1")
             self.assertIn('value="100.00"',again.text)
+            historical=client.get("/?month=2026-11&forecast_view=1")
+            self.assertNotIn('class="chart forecast-chart"',historical.text)
+            self.assertIn("Show forecast on current month",historical.text)
+            self.assertIn("3,042.71",historical.text)
             invalid=client.get("/?forecast_view=1&daily_spend=-1")
             self.assertIn("Daily spend must be",invalid.text)
             self.assertNotIn('class="chart forecast-chart"',invalid.text)
+            self.assertIn("3,042.71",invalid.text)
+
+    def test_overlay_february_extension_and_same_day_anchor(self):
+        from xml.etree import ElementTree as ET
+        today=date(2027,2,28)
+        end=forecast.default_end(today)
+        p=forecast.project(today,end,D(12397),D(125),{date(2027,3,6):D(2000)})
+        previous=[(f"{i+1} Jan",D(14000-i*50)) for i in range(31)]
+        current=[(f"{i+1} Feb",D(13000-i*20)) for i in range(28)]+[None]*3
+        svg=charts.calendar_cash_forecast_chart(current,previous,p["points"],today.replace(day=1),
+                                               cur_label="February 2027",prev_label="January 2027")
+        root=ET.fromstring(svg)
+        self.assertEqual(root.attrib["class"],"chart forecast-chart")
+        self.assertIn("January 2027",svg)
+        self.assertIn("February 2027",svg)
+        self.assertIn("Forecast to 25 Mar",svg)
+        self.assertIn("Actual 28 Feb 2027 · S$12,397.00",svg)
+        self.assertIn("scheduled S$2,000.00",svg)
+        self.assertIn('stroke-dasharray="6 4"',svg)
+        ns={"s":"http://www.w3.org/2000/svg"}
+        import re
+        polylines=re.findall(r'<polyline points="([^"]+)"[^>]*stroke="([^"]+)"',svg)
+        lines={color:[float(v.split(',')[0]) for v in coords.split()] for coords,color in polylines}
+        self.assertEqual(lines["#3b82f6"][-1],lines["#f59e0b"][0])
+        # Forecast extends past the 31-day previous-month comparison slots.
+        self.assertGreater(lines["#f59e0b"][-1],lines["#94a3b8"][-1])
+        self.assertEqual(lines["#f59e0b"],sorted(lines["#f59e0b"]))

@@ -235,6 +235,122 @@ def comparison_line_chart(current: list,
     )
 
 
+def calendar_cash_forecast_chart(current: list, previous: list, points: list[dict],
+                                 month_start, *, cur_label: str, prev_label: str,
+                                 width: int = 760, height: int = 270) -> str:
+    """One month-on-month chart with a read-only payday path.
+
+    Actuals align by calendar day (including different month lengths). If the
+    payday is next month, extend after the comparison slots, rather than
+    wrapping the forecast onto the current month's first days.
+    """
+    from html import escape
+    import calendar
+    from datetime import timedelta
+
+    if not points:
+        return comparison_line_chart(current, previous, cur_label=cur_label, prev_label=prev_label)
+    month_days = calendar.monthrange(month_start.year, month_start.month)[1]
+    comparison_slots = max(len(current), len(previous), month_days)
+    next_month = month_start + timedelta(days=month_days)
+
+    def slot_for(day):
+        if day < next_month:
+            return (day - month_start).days
+        return comparison_slots + (day - next_month).days
+
+    def actual(series):
+        return [(i, label, _f(value)) for i, item in enumerate(series) if item is not None
+                for label, value in [item]]
+
+    # Use the same authoritative live balance for today's actual anchor and
+    # the first projected point, even if today's stored snapshot is missing.
+    anchor = points[0]
+    anchor_index = slot_for(anchor["date"])
+    pts_c = [p for p in actual(current) if p[0] < anchor_index]
+    pts_c.append((anchor_index, anchor["date"].strftime("%d %b"), _f(anchor["balance"])))
+    pts_p = actual(previous)
+    pts_f = [(slot_for(p["date"]), p["date"].strftime("%d %b %Y"), _f(p["balance"])) for p in points]
+    n_slots = max(comparison_slots, pts_f[-1][0] + 1)
+    values = [v for _, _, v in pts_c + pts_p + pts_f]
+    lo, hi = min(values), max(values)
+    span = (hi-lo) or max(abs(hi)*.05, 1)
+    lo -= span*.08
+    hi += span*.08
+    left, right, top, bottom = 76, 24, 36, 40
+
+    def x(i):
+        return left + (width-left-right)*i/max(n_slots-1, 1)
+
+    def y(value):
+        return top + (height-top-bottom)*(hi-value)/(hi-lo)
+
+    parts = [f'<svg viewBox="0 0 {width} {height}" class="chart forecast-chart" role="img" aria-label="Calendar month actual liquid cash with payday forecast in SGD" preserveAspectRatio="xMidYMid meet">']
+    for frac in (0, .25, .5, .75, 1):
+        v = hi-(hi-lo)*frac
+        py = y(v)
+        parts.append(f'<line x1="{left}" y1="{py:.1f}" x2="{width-right}" y2="{py:.1f}" class="chart-grid"/>')
+        parts.append(f'<text x="{left-9}" y="{py+4:.1f}" class="chart-axis" text-anchor="end">{_money(v)}</text>')
+    if lo < 0 < hi:
+        parts.append(f'<line x1="{left}" y1="{y(0):.1f}" x2="{width-right}" y2="{y(0):.1f}" stroke="#f87171" stroke-dasharray="3,3"/>')
+    if n_slots > comparison_slots:
+        bx = (x(comparison_slots-1)+x(comparison_slots))/2
+        parts.append(f'<line x1="{bx:.1f}" x2="{bx:.1f}" y1="{top}" y2="{height-bottom}" class="chart-grid" stroke-dasharray="3 3"/>')
+
+    def draw(pts, color, label, dash="", gaps=True):
+        if not pts:
+            return
+        segments = [[]]
+        for item in pts:
+            if gaps and segments[-1] and item[0] != segments[-1][-1][0]+1:
+                segments.append([])
+            segments[-1].append(item)
+        for seg in segments:
+            if len(seg) >= 2:
+                coords = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, _, v in seg)
+                attr = f' stroke-dasharray="{dash}"' if dash else ""
+                parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.3"{attr} stroke-linejoin="round" stroke-linecap="round"/>')
+        if label != "Forecast":
+            for i, lbl, val in pts:
+                r = 3.4 if i == pts[-1][0] else 2
+                parts.append(f'<circle cx="{x(i):.1f}" cy="{y(val):.1f}" r="{r}" fill="{color}"><title>{escape(label)} · {escape(lbl)} · S${val:,.2f}</title></circle>')
+
+    draw(pts_p,"#94a3b8",prev_label,"5 4")
+    draw(pts_c,"#3b82f6",cur_label)
+    draw(pts_f,"#f59e0b","Forecast","6 4",gaps=False)
+    # The blue actual anchor is not an expense. Future planned dates and the
+    # payday endpoint have larger markers and native tooltips.
+    for offset, (i, lbl, val) in enumerate(pts_f):
+        p = points[offset]
+        scheduled = _f(p["planned"])
+        color = "#3b82f6" if offset == 0 else "#f59e0b"
+        r = 4 if offset in (0,len(points)-1) or scheduled else 2
+        tip = f'{"Actual" if offset == 0 else "Forecast"} {lbl} · S${val:,.2f}'
+        if scheduled:
+            tip += f' · scheduled S${scheduled:,.2f}'
+        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(val):.1f}" r="{r}" fill="{color}"><title>{escape(tip)}</title></circle>')
+
+    # Day-of-month labels for the comparison window; use dated labels for
+    # the extension. Do not relabel February's missing 29–31 as March days.
+    ticks = [(i, (month_start+timedelta(days=i)).strftime("%d %b").lstrip("0"))
+             for i in range(0, month_days, 7)]
+    if n_slots > comparison_slots:
+        ticks = [(i,label) for i,label in ticks if i <= comparison_slots-5 or i == 0]
+        ticks += [(comparison_slots+j, (next_month+timedelta(days=j)).strftime("%d %b").lstrip("0"))
+                  for j in range(0,n_slots-comparison_slots,8)]
+        last = n_slots-1
+        if last-ticks[-1][0] < 4:
+            ticks[-1] = (last,points[-1]["date"].strftime("%d %b").lstrip("0"))
+        else:
+            ticks.append((last,points[-1]["date"].strftime("%d %b").lstrip("0")))
+    for i,lbl in ticks:
+        parts.append(f'<text x="{x(i):.1f}" y="{height-10}" class="chart-axis" text-anchor="middle">{escape(lbl)}</text>')
+    # Use one compact inline legend within the SVG.
+    parts.append(f'<text x="{left}" y="18" class="chart-legend"><tspan fill="#94a3b8">○ {escape(prev_label)}</tspan><tspan dx="12" fill="#3b82f6">● {escape(cur_label)}</tspan><tspan dx="12" fill="#f59e0b">– – Forecast to {points[-1]["date"].strftime("%d %b")}</tspan></text>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
 # ── optional forward cash scenario ───────────────────────────────────────
 
 def cash_forecast_chart(points: list[dict], width: int = 760, height: int = 240) -> str:
