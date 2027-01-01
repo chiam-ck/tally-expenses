@@ -31,12 +31,17 @@ def _monthly_payday(month: date, payday_day: int) -> date:
     return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
 
 
-def default_end(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
+def next_payday(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
     """Next configured payday; on payday, forecast to the following month."""
     this = _monthly_payday(today, payday_day)
     if today < this:
         return this
     return _monthly_payday(today.replace(day=28) + timedelta(days=4), payday_day)
+
+
+def default_end(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
+    """Forecast only through the evening before the next salary date."""
+    return next_payday(today, payday_day) - timedelta(days=1)
 
 
 def cycle_start(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
@@ -63,7 +68,7 @@ def project(today: date, end: date, current: Decimal, daily_spend: Decimal,
     Future transfers and unposted income are not assumed. No writes occur.
     """
     days = (end - today).days
-    if not 1 <= days <= MAX_FORECAST_DAYS:
+    if not 0 <= days <= MAX_FORECAST_DAYS:
         raise ValueError("Invalid forecast period")
     balance = current
     points = [{"date": today, "balance": balance.quantize(CENTS), "planned": Decimal("0.00")}]

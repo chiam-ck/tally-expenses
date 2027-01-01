@@ -106,7 +106,7 @@ The current and previous calendar months remain aligned by day of month. Select
 chart; when payday is in the following month the chart extends into that month.
 The forecast anchors to today's combined SGD liquid cash and subtracts future
 planned expenses (including email-managed OTC/MRC/ARC) and the fixed daily
-unplanned allowance through the configured next payday, including payday itself. The default
+unplanned allowance through the day before the configured next payday; payday-dated charges are not included. The default
 is S$125/day, remembered in a browser cookie. On payday the next payday is
 in the following month. The permanently visible projected cash tile shows
 the same future liquid balance (today's cash minus planned and fixed unplanned
@@ -120,7 +120,7 @@ calendar-month extrapolation remain unchanged for API clients.
 ### Payday summary API
 
 `GET /api/payday` returns discretionary actual spend from the most recent configured payday
-through today, days to the next payday, current and projected combined liquid cash,
+through today, days to the next payday, `forecast_end` (the preceding day), `forecast_days`, current and projected combined liquid cash,
 and the planned/unplanned deductions. The default daily spend is SGD 125;
 `?daily_spend=100` overrides it for a read-only scenario. Uses the same payday
 projection and planned-payment rules as the dashboard, independent of browser

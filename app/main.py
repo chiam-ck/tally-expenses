@@ -943,6 +943,7 @@ def api_payday(daily_spend: str = "125"):
     t = today()
     payday = queries.payday_day()
     start, end = forecast.cycle_start(t, payday), forecast.default_end(t, payday)
+    next_payday = forecast.next_payday(t, payday)
     rates = queries.get_fx_rates()
     current = queries.dashboard(t)["net_cash"]["combined_sgd"]
     spent = sum(
@@ -953,10 +954,11 @@ def api_payday(daily_spend: str = "125"):
     )
     scenario = forecast.project(t, end, current, rate, queries.upcoming_recurring_daily(t, end, rates))
     return JSONResponse(_jsonable({
-        "date": t, "cycle_start": start, "payday": end, "payday_day": payday,
+        "date": t, "cycle_start": start, "payday": next_payday, "payday_day": payday,
+        "forecast_end": end, "forecast_days": scenario["days"],
         "cycle_discretionary_sgd": spent, "current_cash_sgd": current,
         "projected_cash_sgd": scenario["ending_balance"],
-        "days_to_payday": scenario["days"], "daily_spend_sgd": rate,
+        "days_to_payday": (next_payday - t).days, "daily_spend_sgd": rate,
         "future_planned_sgd": scenario["planned_total"],
         "future_unplanned_sgd": scenario["unplanned_total"],
     }))
