@@ -117,6 +117,15 @@ spending charts remain actuals; the overlay is off by default. No future income,
 transactions are created or assumed. The legacy dashboard JSON fields for
 calendar-month extrapolation remain unchanged for API clients.
 
+### Payday summary API
+
+`GET /api/payday` returns discretionary actual spend from the most recent 25th
+through today, days to the next 25th, current and projected combined liquid cash,
+and the planned/unplanned deductions. The default daily spend is SGD 125;
+`?daily_spend=100` overrides it for a read-only scenario. Uses the same payday
+projection and planned-payment rules as the dashboard, independent of browser
+cookies and calendar-month reporting. Requires the existing API authentication.
+
 ### Planned Payments API (v1.13.0)
 
 Use the existing API key or MCP token. The JSON API does not need a browser

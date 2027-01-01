@@ -25,6 +25,13 @@ def default_end(today: date) -> date:
     return (today.replace(day=28) + timedelta(days=4)).replace(day=25)
 
 
+def cycle_start(today: date) -> date:
+    """Start of the current 25th-to-24th payday spending cycle."""
+    if today.day >= 25:
+        return today.replace(day=25)
+    return (today.replace(day=1) - timedelta(days=1)).replace(day=25)
+
+
 def parse_end(value: str, today: date) -> date:
     try:
         end = date.fromisoformat(value)

@@ -23,6 +23,37 @@ class CashForecastTests(TestCase):
             with self.subTest(val=val), self.assertRaises(ValueError):
                 forecast.parse_end(val, date(2026,12,31))
 
+    def test_payday_summary_crosses_calendar_month_and_is_read_only(self):
+        t = date(2027,1,1)
+        start, end = date(2026,12,25), date(2027,1,25)
+        self.assertEqual(forecast.cycle_start(t), start)
+        self.assertEqual(forecast.cycle_start(date(2027,1,24)), start)
+        self.assertEqual(forecast.cycle_start(end), end)
+        client = TestClient(main.app)
+        self.assertEqual(client.get("/api/payday").status_code,401)
+        client.cookies.set(auth.COOKIE_NAME,auth.TOKEN)
+        rows = [dict(category="Food",is_discretionary=True,currency="SGD",amount=D("100")),
+                dict(category="Food",is_discretionary=True,currency="MYR",amount=D("100")),
+                dict(category="Allowance",is_discretionary=False,currency="SGD",amount=D("1000")),
+                dict(category="Transfer",is_discretionary=True,currency="SGD",amount=D("999"))]
+        rates = {"SGD":D(1),"MYR":D("0.31")}
+        with patch.object(main,"today",return_value=t), \
+             patch.object(queries,"dashboard",return_value={"net_cash":{"combined_sgd":D("10000")}}), \
+             patch.object(queries,"category_spend_rows",return_value=rows) as spend, \
+             patch.object(queries,"get_fx_rates",return_value=rates), \
+             patch.object(queries,"upcoming_recurring_daily",return_value={end:D("500")}) as planned, \
+             patch.object(queries.db,"execute",side_effect=AssertionError("must not write")):
+            result=client.get("/api/payday")
+            self.assertEqual(result.status_code,200)
+            self.assertEqual(result.json(),dict(date=t.isoformat(),cycle_start=start.isoformat(),
+                payday=end.isoformat(),cycle_discretionary_sgd=131.0,current_cash_sgd=10000.0,
+                projected_cash_sgd=6500.0,days_to_payday=24,daily_spend_sgd=125.0,
+                future_planned_sgd=500.0,future_unplanned_sgd=3000.0))
+            spend.assert_called_once_with(start,t)
+            planned.assert_called_once_with(t,end,rates)
+            self.assertEqual(client.get("/api/payday?daily_spend=100").json()["projected_cash_sgd"],7100.0)
+            self.assertEqual(client.get("/api/payday?daily_spend=-1").status_code,400)
+
     def test_projection_crosses_year_and_counts_otc_and_mrc(self):
         today, end = date(2026,12,31), date(2027,1,24)
         mrc = dict(recur_id="R1", amount=D("100"), currency="MYR", charge_type="MRC",
