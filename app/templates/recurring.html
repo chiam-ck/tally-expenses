@@ -9,7 +9,7 @@
   <h2 style="margin:0">Planned Payments</h2>
   <span class="pill">{{ items | length }} payments</span>
 </div>
-<p class="note">One-time payments are due once on the payment date. Recurring payments repeat monthly, yearly or every 30 days. In short months, days past month-end fall on the last day. Tally posts due payments at 05:00. Email pipeline payments appear in the forecast only.</p></p>
+<p class="note">One-time payments are due once on the payment date. Monthly recurring charges (MRC) repeat monthly or every 30 days. Annual recurring charges (ARC) repeat yearly. In short months, days past month-end fall on the last day. Tally posts due payments at 05:00. Email pipeline payments appear in the forecast only.</p></p>
 
 <div class="rec-list">
 {% for r in items %}
@@ -24,13 +24,12 @@
       {% if r.charge_type == 'OTC' %}
         <span class="tag freq-y">One-time (OTC)</span> {{ r.start_date }}
       {% else %}
-        <span class="tag freq-m">Recurring (MRC)</span>
         {% if r.frequency == 'yearly' %}
-          <span class="tag freq-y">Yearly</span> {{ r.day_of_month }} {{ months[r.month_of_year - 1][1] if r.month_of_year else '?' }}
+          <span class="tag freq-y">Annual recurring (ARC)</span> {{ r.day_of_month }} {{ months[r.month_of_year - 1][1] if r.month_of_year else '?' }}
         {% elif r.frequency == 'every30' %}
-          <span class="tag freq-30">Every 30 days</span> last {{ r.start_date }}
+          <span class="tag freq-m">Monthly recurring (MRC)</span> <span class="tag freq-30">Every 30 days</span> last {{ r.start_date }}
         {% else %}
-          <span class="tag freq-m">Monthly</span> day {{ r.day_of_month }}
+          <span class="tag freq-m">Monthly recurring (MRC)</span> day {{ r.day_of_month }}
         {% endif %}
         {% if r.next_due %}<span class="muted">· next {{ r.next_due }}</span>{% endif %}
       {% endif %}
@@ -92,7 +91,8 @@
     <div class="field">
       <label for="r-type">Charge type</label>
       <select id="r-type" name="charge_type">
-        <option value="MRC">Recurring (MRC)</option>
+        <option value="MRC" {% if editing and editing.charge_type == 'MRC' %}selected{% endif %}>Monthly recurring (MRC)</option>
+        <option value="ARC" {% if editing and editing.charge_type == 'ARC' %}selected{% endif %}>Annual recurring (ARC)</option>
         <option value="OTC" {% if editing and editing.charge_type == 'OTC' %}selected{% endif %}>One-time (OTC)</option>
       </select>
     </div>
@@ -153,10 +153,14 @@
   const startHint = document.getElementById('r-start-hint');
   function sync() {
     const once = type.value === 'OTC';
-    const every30 = !once && freq.value === 'every30';
+    const annual = type.value === 'ARC';
+    if (annual) freq.value = 'yearly';
+    else if (freq.value === 'yearly') freq.value = 'monthly';
+    freq.querySelector('option[value="yearly"]').disabled = !annual;
+    const every30 = !once && !annual && freq.value === 'every30';
     for (const field of [freq, end, dom, document.getElementById('r-moy')]) {
-      field.disabled = once || (field === dom && every30) ||
-        (field.id === 'r-moy' && freq.value !== 'yearly');
+      field.disabled = once || (field === freq && annual) || (field === dom && every30) ||
+        (field.id === 'r-moy' && !annual);
       field.closest('.field').style.display = field.disabled ? 'none' : '';
     }
     dom.required = !dom.disabled;

@@ -105,6 +105,26 @@ class PlannedPaymentsAPI(unittest.TestCase):
         self.assertEqual(r.json()["payment"]["charge_type"],"MRC")
         self.assertEqual(self.queries.upcoming_recurring_sgd(date(2030,12,31),date(2031,2,28),{}),200)
 
+    def test_arc_annual_forecast_and_legacy_mrc_normalization(self):
+        a = dict(BODY, name="Annual", charge_type="ARC", frequency="yearly",
+                 day_of_month=1, month_of_year=1, start_date="2032-01-01", external_pipeline=True)
+        r=self.post(a); self.assertEqual(r.status_code,201,r.text)
+        p=r.json()["payment"]
+        self.assertEqual(p["charge_type"],"ARC")
+        self.assertEqual(p["frequency"],"yearly")
+        self.assertEqual(p["next_due"],"2032-01-01")
+        self.assertEqual(self.queries.upcoming_recurring_sgd(date(2031,1,1),date(2031,12,31),{}),0)
+        self.assertEqual(self.queries.upcoming_recurring_sgd(date(2031,12,31),date(2032,1,31),{}),Decimal("123.45"))
+        from unittest.mock import patch
+        with patch.object(self.jobs,"_today",return_value=date(2032,1,1)):
+            self.assertEqual(self.jobs.recurring_poster()["posted"],0)
+        self.assertEqual(self.db.query_one("SELECT count(*) AS n FROM transactions")["n"],0)
+        self.assertEqual(self.post(dict(a,charge_type="MRC")).status_code,200)
+        self.assertEqual(self.post(dict(a,frequency="monthly")).status_code,422)
+        self.assertEqual(self.post(dict(a,month_of_year=None)).status_code,422)
+        cap=self.client.get("/api/reference",headers=self.headers).json()["capabilities"]["planned_payments"]
+        self.assertIn("ARC",cap["charge_types"])
+
     def test_simultaneous_exact_retries_are_one_definition(self):
         with ThreadPoolExecutor(max_workers=3) as pool:
             rs=list(pool.map(lambda _:self.post(),range(3)))

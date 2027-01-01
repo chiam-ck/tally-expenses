@@ -32,7 +32,10 @@ CREATE TABLE IF NOT EXISTS recurring (
   frequency    text NOT NULL DEFAULT 'monthly',
   month_of_year int,
   charge_type  text NOT NULL DEFAULT 'MRC'
-    CHECK (charge_type = 'MRC' OR (charge_type = 'OTC' AND start_date IS NOT NULL)),
+    CONSTRAINT recurring_charge_type_cadence_check CHECK (
+      (charge_type = 'MRC' AND frequency IN ('monthly','every30')) OR
+      (charge_type = 'ARC' AND frequency = 'yearly') OR
+      (charge_type = 'OTC' AND start_date IS NOT NULL)),
   external_pipeline boolean NOT NULL DEFAULT false
 );
 

@@ -19,7 +19,7 @@ browser login cookie, and it doesn't touch the database directly.
 | `log_from_text` | parse → txn | One-shot NL logging (`confirm=False` to preview only) |
 | `delete_transaction` | `DELETE /api/txn/{id}` | Undo a mistaken log (remove a wrong/duplicate entry) |
 | `set_balance` | `POST /api/balance` | Upsert today's balance for one account |
-| `list_planned_payments` | `GET /api/planned-payments` | List OTC/MRC definitions and revisions |
+| `list_planned_payments` | `GET /api/planned-payments` | List OTC/MRC/ARC definitions and revisions |
 | `get_planned_payment` | `GET /api/planned-payments/{id}` | Read exact definition before edits |
 | `create_planned_payment` | `POST /api/planned-payments` | Create forecast definition; exact repeat deduplicates |
 | `update_planned_payment` | `PUT /api/planned-payments/{id}` | Replace definition using expected revision |

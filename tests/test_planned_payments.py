@@ -73,9 +73,11 @@ def test_payment_round_trip(monkeypatch):
             (recur_id,name,account_id,day_of_month,frequency,month_of_year,active)
             VALUES ('R01','Annual','test',31,'yearly',5,false)""")
         before = db.query_one("SELECT * FROM recurring")
+        # Simulate the deployed pre-ARC check constraint and yearly MRC.
+        db.execute("ALTER TABLE recurring ADD COLUMN charge_type text NOT NULL DEFAULT 'MRC' CHECK (charge_type = 'MRC' OR (charge_type = 'OTC' AND start_date IS NOT NULL))")
         queries.ensure_recurring_schema()
         queries.ensure_recurring_schema()
-        assert db.query_one("SELECT * FROM recurring") == {**before, "charge_type": "MRC"}
+        assert db.query_one("SELECT * FROM recurring") == {**before, "charge_type": "ARC"}
         queries.ensure_fx_schema()
         client = TestClient(main.app)
         client.cookies.set(auth.COOKIE_NAME, auth.TOKEN)

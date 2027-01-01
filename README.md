@@ -87,13 +87,14 @@ All idempotent. All fail-soft — a dead FX source keeps the last known rates.
 ## Planned Payments
 
 Settings → Planned Payments keeps the existing `/settings/recurring` route.
-One-time (OTC) uses a single payment date. Recurring (MRC) supports monthly,
-yearly and every-30-day schedules. The dashboard adds active expenses due
+One-time (OTC) uses a single payment date. Monthly recurring charge (MRC)
+supports monthly and every-30-day schedules. Annual recurring charge (ARC) repeats yearly. The dashboard adds active expenses due
 from tomorrow through month-end, including email-managed payments. Only
 Tally-managed payments are posted by the daily job.
 
 On startup, `ensure_recurring_schema()` adds `recurring.charge_type` with
-default `MRC`. Existing schedules retain their IDs, dates and posting settings.
+default `MRC`. Legacy yearly MRC definitions migrate to ARC; existing schedules
+retain their IDs, dates and posting settings.
 Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
@@ -104,7 +105,7 @@ The current and previous calendar months remain aligned by day of month. Select
 **Show cash forecast** to overlay the amber projected cash line on the same
 chart; when payday is in the following month the chart extends into that month.
 The forecast anchors to today's combined SGD liquid cash and subtracts future
-planned expenses (including email-managed OTC/MRC) and the fixed daily
+planned expenses (including email-managed OTC/MRC/ARC) and the fixed daily
 unplanned allowance through the next 25th, including payday itself. The default
 is S$125/day, remembered in a browser cookie. On the 25th the next payday is
 in the following month. The permanently visible projected cash tile shows
@@ -136,8 +137,9 @@ Example body for an external email-managed one-time forecast expense:
 ```
 
 Resolve live account/category IDs first. OTC's exact due date is `start_date`;
-MRC supports monthly, yearly and every30, requiring the relevant day/month
-or anchor. `external_pipeline` is explicit: true is forecast only and will not
+MRC supports monthly and every30; ARC uses yearly with day_of_month and
+month_of_year. Legacy MRC/yearly requests normalize to ARC. ARC may omit frequency;
+if supplied it must be yearly. `external_pipeline` is explicit: true is forecast only and will not
 be auto-posted; false leaves posting to the scheduled job. An API write
 creates no immediate transaction or balance change. The forecast includes
 future dates only; update the payment date when the expected charge moves.

@@ -24,5 +24,11 @@ class PlannedPaymentsMCP(unittest.TestCase):
             req.assert_called_with("DELETE","/api/planned-payments/R01",
                                    json={"expected_revision":"b"*64})
 
+    def test_arc_defaults_to_yearly(self):
+        with patch.object(server,"_request",return_value={"ok":True}) as req:
+            server.create_planned_payment("Annual","example_card","Other",69.98,"ARC",True,
+                                          start_date="2032-01-01",day_of_month=1,month_of_year=1)
+            self.assertEqual(req.call_args.kwargs["json"]["frequency"],"yearly")
+
 if __name__=="__main__":
     unittest.main()

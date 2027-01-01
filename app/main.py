@@ -606,11 +606,14 @@ def _parse_recurring_form(form, allow_existing_inactive: str | None = None) -> d
     if flow not in ("expense", "income", "transfer"):
         flow = "expense"
     charge_type = form.get("charge_type", "MRC")
-    if charge_type not in ("OTC", "MRC"):
+    if charge_type not in ("OTC", "MRC", "ARC"):
         raise HTTPException(status_code=400, detail="invalid charge type")
     frequency = form.get("frequency") or "monthly"
     if frequency not in ("monthly", "yearly", "every30"):
         frequency = "monthly"
+    # Older clients submitted yearly as MRC. Canonicalize without changing dates.
+    if charge_type == "ARC" or (charge_type == "MRC" and frequency == "yearly"):
+        charge_type, frequency = "ARC", "yearly"
 
     name = (form.get("name") or "").strip()
     if not name:
@@ -749,7 +752,7 @@ class PlannedPaymentBody(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
     currency: str | None = None
     flow: Literal["expense", "income", "transfer"] = "expense"
-    charge_type: Literal["OTC", "MRC"]
+    charge_type: Literal["OTC", "MRC", "ARC"]
     frequency: Literal["monthly", "yearly", "every30"] = "monthly"
     start_date: str | None = None
     end_date: str | None = None
@@ -787,13 +790,17 @@ def _planned_payment_data(body: PlannedPaymentBody, *, existing_account: str | N
         raise HTTPException(status_code=422, detail="OTC end_date must match payment date")
     if body.start_date and body.end_date and body.end_date < body.start_date:
         raise HTTPException(status_code=422, detail="end_date precedes start_date")
-    if body.charge_type == "MRC":
+    annual = body.charge_type == "ARC" or (body.charge_type == "MRC" and body.frequency == "yearly")
+    if annual:
+        if body.charge_type == "ARC" and "frequency" in body.model_fields_set and body.frequency != "yearly":
+            raise HTTPException(status_code=422, detail="ARC requires yearly frequency")
+        if body.day_of_month is None or body.month_of_year is None:
+            raise HTTPException(status_code=422, detail="ARC requires day_of_month and month_of_year")
+    elif body.charge_type == "MRC":
         if body.frequency == "every30" and not body.start_date:
             raise HTTPException(status_code=422, detail="every30 requires start_date (anchor)")
-        if body.frequency in ("monthly", "yearly") and body.day_of_month is None:
+        if body.frequency == "monthly" and body.day_of_month is None:
             raise HTTPException(status_code=422, detail="MRC requires day_of_month")
-        if body.frequency == "yearly" and body.month_of_year is None:
-            raise HTTPException(status_code=422, detail="yearly requires month_of_year")
     data = _parse_recurring_form(body.model_dump(), allow_existing_inactive=existing_account)
     # Dates in the database are date objects. The canonical form normalizes OTC
     # to the same start/end date and a legacy monthly cadence.
@@ -929,7 +936,7 @@ def api_reference():
     rather than hard-coding ids, since accounts/categories are user-editable."""
     return JSONResponse(_jsonable({
         "accounts": queries.accounts(),
-        "capabilities": {"transaction_date": {"version": 1, "endpoint": "/api/txn/dated", "format": "YYYY-MM-DD", "timezone": "Asia/Singapore", "max": "today", "atomic_transfer": True, "balance_effect": "latest_snapshot"}, "transaction_metadata": {"version": 1, "endpoint": "/api/txn/{txn_id}/metadata", "compare_and_swap": True}, "planned_payments": {"version": 1, "endpoint": "/api/planned-payments", "charge_types": ["OTC", "MRC"], "exact_create_dedup": True, "compare_and_swap": True, "projection_only": "external_pipeline"}},
+        "capabilities": {"transaction_date": {"version": 1, "endpoint": "/api/txn/dated", "format": "YYYY-MM-DD", "timezone": "Asia/Singapore", "max": "today", "atomic_transfer": True, "balance_effect": "latest_snapshot"}, "transaction_metadata": {"version": 1, "endpoint": "/api/txn/{txn_id}/metadata", "compare_and_swap": True}, "planned_payments": {"version": 1, "endpoint": "/api/planned-payments", "charge_types": ["OTC", "MRC", "ARC"], "exact_create_dedup": True, "compare_and_swap": True, "projection_only": "external_pipeline"}},
         "categories": queries.categories(),
         "currencies": fx.CURRENCIES,
     }))

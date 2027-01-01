@@ -878,11 +878,26 @@ def ensure_recurring_schema() -> None:
         "ALTER TABLE recurring ADD COLUMN IF NOT EXISTS "
         "external_pipeline boolean NOT NULL DEFAULT false"
     )
-    db.execute(
-        "ALTER TABLE recurring ADD COLUMN IF NOT EXISTS "
-        "charge_type text NOT NULL DEFAULT 'MRC' "
-        "CHECK (charge_type = 'MRC' OR (charge_type = 'OTC' AND start_date IS NOT NULL))"
-    )
+    with db.transaction():
+        db.execute("LOCK TABLE recurring IN ACCESS EXCLUSIVE MODE")
+        db.execute("ALTER TABLE recurring ADD COLUMN IF NOT EXISTS charge_type text NOT NULL DEFAULT 'MRC'")
+        constraints = db.query(
+            "SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint "
+            "WHERE conrelid='recurring'::regclass AND contype='c'"
+        )
+        if not any(c["conname"] == "recurring_charge_type_cadence_check" for c in constraints):
+            # Replace only the legacy charge-type check, never unrelated checks.
+            for c in constraints:
+                if (c["conname"] in ("recurring_check", "recurring_charge_type_check")
+                    and all(term in c["definition"] for term in ("charge_type", "MRC", "OTC", "start_date"))):
+                    db.execute(f'ALTER TABLE recurring DROP CONSTRAINT "{c["conname"]}"')
+            db.execute("UPDATE recurring SET charge_type='ARC' WHERE charge_type='MRC' AND frequency='yearly'")
+            db.execute(
+                "ALTER TABLE recurring ADD CONSTRAINT recurring_charge_type_cadence_check CHECK ("
+                "(charge_type='MRC' AND frequency IN ('monthly','every30')) OR "
+                "(charge_type='ARC' AND frequency='yearly') OR "
+                "(charge_type='OTC' AND start_date IS NOT NULL))"
+            )
 
 
 def list_recurring() -> list[dict]:

@@ -151,7 +151,7 @@ def list_transactions(
 
 @mcp.tool()
 def list_planned_payments() -> dict:
-    """List OTC/MRC definitions and next due dates, including inactive rows."""
+    """List OTC/MRC/ARC definitions and next due dates, including inactive rows."""
     return _request("GET", "/api/planned-payments")
 
 
@@ -165,19 +165,20 @@ def get_planned_payment(recur_id: str) -> dict:
 def create_planned_payment(
     name: str, account_id: str, category: str, amount: float,
     charge_type: str, external_pipeline: bool, start_date: str | None = None,
-    currency: str | None = None, flow: str = "expense", frequency: str = "monthly",
+    currency: str | None = None, flow: str = "expense", frequency: str | None = None,
     end_date: str | None = None, day_of_month: int | None = None,
     month_of_year: int | None = None, active: bool = True, note: str = "",
 ) -> dict:
     """Create a forecast definition; never posts a transaction now. OTC requires
-    start_date (YYYY-MM-DD); MRC requires cadence fields. Set external_pipeline
+    start_date (YYYY-MM-DD); MRC requires cadence fields; ARC requires yearly,
+    day_of_month and month_of_year. Set external_pipeline
     true for an actual charge owned by email ingestion, never the scheduled
     poster. Exact repeats return the original ID rather than duplicating it.
     Read list_reference first and list_planned_payments to check duplicates."""
     body = dict(name=name, account_id=account_id, category=category, amount=amount,
                 charge_type=charge_type, external_pipeline=external_pipeline,
                 start_date=start_date, currency=currency, flow=flow,
-                frequency=frequency, end_date=end_date, day_of_month=day_of_month,
+                frequency=frequency or ("yearly" if charge_type == "ARC" else "monthly"), end_date=end_date, day_of_month=day_of_month,
                 month_of_year=month_of_year, active=active, note=note)
     return _request("POST", "/api/planned-payments", json=body)
 
