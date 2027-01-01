@@ -95,6 +95,7 @@ GROUP BY a.currency;
 CREATE TABLE IF NOT EXISTS app_config (
   id          int PRIMARY KEY DEFAULT 1,
   myr_to_sgd  numeric(10,4) NOT NULL DEFAULT 0.30,
+  payday_day  int NOT NULL DEFAULT 25 CHECK (payday_day BETWEEN 1 AND 31),
   CHECK (id = 1)
 );
 INSERT INTO app_config (id) VALUES (1) ON CONFLICT DO NOTHING;

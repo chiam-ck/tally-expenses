@@ -38,6 +38,7 @@ class CashForecastTests(TestCase):
                 dict(category="Transfer",is_discretionary=True,currency="SGD",amount=D("999"))]
         rates = {"SGD":D(1),"MYR":D("0.31")}
         with patch.object(main,"today",return_value=t), \
+             patch.object(queries,"payday_day",return_value=25), \
              patch.object(queries,"dashboard",return_value={"net_cash":{"combined_sgd":D("10000")}}), \
              patch.object(queries,"category_spend_rows",return_value=rows) as spend, \
              patch.object(queries,"get_fx_rates",return_value=rates), \
@@ -46,13 +47,52 @@ class CashForecastTests(TestCase):
             result=client.get("/api/payday")
             self.assertEqual(result.status_code,200)
             self.assertEqual(result.json(),dict(date=t.isoformat(),cycle_start=start.isoformat(),
-                payday=end.isoformat(),cycle_discretionary_sgd=131.0,current_cash_sgd=10000.0,
+                payday=end.isoformat(),payday_day=25,cycle_discretionary_sgd=131.0,current_cash_sgd=10000.0,
                 projected_cash_sgd=6500.0,days_to_payday=24,daily_spend_sgd=125.0,
                 future_planned_sgd=500.0,future_unplanned_sgd=3000.0))
             spend.assert_called_once_with(start,t)
             planned.assert_called_once_with(t,end,rates)
             self.assertEqual(client.get("/api/payday?daily_spend=100").json()["projected_cash_sgd"],7100.0)
             self.assertEqual(client.get("/api/payday?daily_spend=-1").status_code,400)
+
+    def test_configured_payday_rollover_and_short_month(self):
+        self.assertEqual(forecast.cycle_start(date(2027,1,1),26),date(2026,12,26))
+        self.assertEqual(forecast.default_end(date(2027,1,1),26),date(2027,1,26))
+        self.assertEqual(forecast.default_end(date(2027,1,26),26),date(2027,2,26))
+        self.assertEqual(forecast.cycle_start(date(2027,1,26),26),date(2027,1,26))
+        self.assertEqual(forecast.default_end(date(2027,2,1),31),date(2027,2,28))
+        self.assertEqual(forecast.default_end(date(2028,2,27),31),date(2028,2,29))
+        self.assertEqual(forecast.cycle_start(date(2027,3,1),31),date(2027,2,28))
+        self.assertEqual(forecast.default_end(date(2027,2,28),31),date(2027,3,31))
+        for bad in (0,32,True,2.5,"26"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                forecast.validate_payday_day(bad)
+
+    def test_shared_payday_settings_ui_and_api(self):
+        client=TestClient(main.app)
+        self.assertEqual(client.get("/api/settings/payday").status_code,401)
+        self.assertEqual(client.put("/api/settings/payday",json={"payday_day":26}).status_code,401)
+        client.cookies.set(auth.COOKIE_NAME,auth.TOKEN)
+        setting=[25]
+        def setter(day):
+            setting[0]=day
+            return day
+        with patch.object(queries,"payday_day",side_effect=lambda:setting[0]), \
+             patch.object(queries,"set_payday_day",side_effect=setter) as write, \
+             patch.object(queries,"accounts",return_value=[]), \
+             patch.object(queries,"categories",return_value=[]), \
+             patch.object(queries,"latest_balances",return_value=[]):
+            self.assertEqual(client.get("/api/settings/payday").json(),{"payday_day":25})
+            self.assertEqual(client.put("/api/settings/payday",json={"payday_day":26}).json(),{"payday_day":26})
+            self.assertIn('value="26"',client.get("/settings/payday").text)
+            for bad in (0,32,True,2.5,"26"):
+                self.assertEqual(client.put("/api/settings/payday",json={"payday_day":bad}).status_code,422)
+            self.assertEqual(write.call_count,1)
+            result=client.post("/settings/payday",data={"payday_day":"27"},follow_redirects=False)
+            self.assertEqual(result.status_code,303)
+            self.assertEqual(client.get("/api/settings/payday").json(),{"payday_day":27})
+            self.assertEqual(client.post("/settings/payday",data={"payday_day":"32"}).status_code,400)
+            self.assertEqual(write.call_count,2)
 
     def test_projection_crosses_year_and_counts_otc_and_mrc(self):
         today, end = date(2026,12,31), date(2027,1,24)
@@ -99,6 +139,7 @@ class CashForecastTests(TestCase):
         client = TestClient(main.app)
         client.cookies.set(auth.COOKIE_NAME,auth.TOKEN)
         with patch.object(main,"today",return_value=today), \
+             patch.object(queries,"payday_day",return_value=25), \
              patch.object(queries,"dashboard",return_value=metrics), \
              patch.object(queries,"balance_history_calendar_month",return_value=[{"snap_date":today,"net_sgd":10000,"net_myr":0}]), \
              patch.object(queries,"daily_spend",return_value={today:D(200)}), \

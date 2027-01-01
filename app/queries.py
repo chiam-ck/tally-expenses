@@ -865,6 +865,30 @@ def active_recurring(today: date) -> list[dict]:
 
 # ── recurring management (CRUD) ─────────────────────────────────────────────
 
+def ensure_payday_schema() -> None:
+    """Add the shared preference without changing any posted entries."""
+    with db.transaction():
+        db.execute("ALTER TABLE app_config ADD COLUMN IF NOT EXISTS payday_day int "
+                   "NOT NULL DEFAULT 25 CHECK (payday_day BETWEEN 1 AND 31)")
+        db.execute("INSERT INTO app_config (id) VALUES (1) ON CONFLICT DO NOTHING")
+
+
+def payday_day() -> int:
+    row = db.query_one("SELECT payday_day FROM app_config WHERE id = 1")
+    if row is None:
+        raise RuntimeError("Missing app_config row")
+    return int(row["payday_day"])
+
+
+def set_payday_day(day: int) -> int:
+    from .forecast import validate_payday_day
+    validate_payday_day(day)
+    with db.transaction():
+        if db.execute("UPDATE app_config SET payday_day = %s WHERE id = 1", (day,)) != 1:
+            raise RuntimeError("Missing app_config row")
+        return payday_day()
+
+
 def ensure_recurring_schema() -> None:
     """Add recurring scheduling fields without requiring a migration tool."""
     db.execute(

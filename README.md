@@ -106,8 +106,8 @@ The current and previous calendar months remain aligned by day of month. Select
 chart; when payday is in the following month the chart extends into that month.
 The forecast anchors to today's combined SGD liquid cash and subtracts future
 planned expenses (including email-managed OTC/MRC/ARC) and the fixed daily
-unplanned allowance through the next 25th, including payday itself. The default
-is S$125/day, remembered in a browser cookie. On the 25th the next payday is
+unplanned allowance through the configured next payday, including payday itself. The default
+is S$125/day, remembered in a browser cookie. On payday the next payday is
 in the following month. The permanently visible projected cash tile shows
 the same future liquid balance (today's cash minus planned and fixed unplanned
 expenses), with the deductions visible and full details in its tooltip. The
@@ -119,12 +119,21 @@ calendar-month extrapolation remain unchanged for API clients.
 
 ### Payday summary API
 
-`GET /api/payday` returns discretionary actual spend from the most recent 25th
-through today, days to the next 25th, current and projected combined liquid cash,
+`GET /api/payday` returns discretionary actual spend from the most recent configured payday
+through today, days to the next payday, current and projected combined liquid cash,
 and the planned/unplanned deductions. The default daily spend is SGD 125;
 `?daily_spend=100` overrides it for a read-only scenario. Uses the same payday
 projection and planned-payment rules as the dashboard, independent of browser
 cookies and calendar-month reporting. Requires the existing API authentication.
+
+### Shared payday setting (v1.18.0)
+
+Settings → Payday lets the owner select a monthly day (1–31, default 25 for
+existing installs). Short months use their last day. The setting persists in
+`app_config` and supplies both the dashboard and payday summary. `GET
+/api/settings/payday` reads it; authenticated `PUT /api/settings/payday` accepts
+`{"payday_day": 26}`. Changes affect reporting boundaries, never historical
+transactions or recurring-payment schedules.
 
 ### Planned Payments API (v1.13.0)
 

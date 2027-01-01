@@ -58,6 +58,7 @@ async def lifespan(app: FastAPI):
     try:
         # Refuse to serve an API whose receipt-preservation columns are missing.
         queries.ensure_transaction_metadata_schema()
+        queries.ensure_payday_schema()
         from datetime import datetime as _dt
 
         from apscheduler.schedulers.background import BackgroundScheduler
@@ -315,7 +316,8 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
     except ValueError:
         saved_spend = forecast.DEFAULT_DAILY_SPEND
     rate = saved_spend
-    end_date = forecast.default_end(t)
+    payday = queries.payday_day()
+    end_date = forecast.default_end(t, payday)
     forecast_error = ""
     valid_rate = False
     if daily_spend:
@@ -337,7 +339,7 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
                  cur_month=cur_month_label, prev_month_str=prev_month_str,
                  next_month_str=next_month_str, show_next=show_next,
                  month_selection=month, show_forecast=show_forecast, daily_spend=rate,
-                 is_current_month=is_current_month, forecast=scenario,
+                 is_current_month=is_current_month, forecast=scenario, payday_day=payday,
                  forecast_error=forecast_error),
     )
     if valid_rate:
@@ -473,6 +475,25 @@ async def history_txn_update(request: Request, txn_id: str):
 @app.get("/settings")
 def page_settings():
     return RedirectResponse(url="/settings/accounts", status_code=303)
+
+
+# ── settings: payday ────────────────────────────────────────────────────
+
+@app.get("/settings/payday", response_class=HTMLResponse)
+def page_payday(request: Request):
+    return templates.TemplateResponse("payday.html", base_ctx(request, active_tab="payday",
+                                      payday_day=queries.payday_day()))
+
+
+@app.post("/settings/payday")
+async def update_payday(request: Request):
+    form = await request.form()
+    try:
+        day = forecast.validate_payday_day(int(form.get("payday_day", "")))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Payday must be 1–31") from None
+    queries.set_payday_day(day)
+    return RedirectResponse(url="/settings/payday", status_code=303)
 
 
 # ── settings: FX rates ──────────────────────────────────────────────────────
@@ -897,6 +918,21 @@ def api_dashboard():
     return JSONResponse(_jsonable(queries.dashboard(today())))
 
 
+class PaydaySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payday_day: int = Field(strict=True, ge=1, le=31)
+
+
+@app.get("/api/settings/payday")
+def api_payday_settings():
+    return {"payday_day": queries.payday_day()}
+
+
+@app.put("/api/settings/payday")
+def api_update_payday_settings(body: PaydaySettings):
+    return {"payday_day": queries.set_payday_day(body.payday_day)}
+
+
 @app.get("/api/payday")
 def api_payday(daily_spend: str = "125"):
     """Pay-cycle discretionary actuals and the same read-only scenario as the dashboard."""
@@ -905,7 +941,8 @@ def api_payday(daily_spend: str = "125"):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     t = today()
-    start, end = forecast.cycle_start(t), forecast.default_end(t)
+    payday = queries.payday_day()
+    start, end = forecast.cycle_start(t, payday), forecast.default_end(t, payday)
     rates = queries.get_fx_rates()
     current = queries.dashboard(t)["net_cash"]["combined_sgd"]
     spent = sum(
@@ -916,7 +953,7 @@ def api_payday(daily_spend: str = "125"):
     )
     scenario = forecast.project(t, end, current, rate, queries.upcoming_recurring_daily(t, end, rates))
     return JSONResponse(_jsonable({
-        "date": t, "cycle_start": start, "payday": end,
+        "date": t, "cycle_start": start, "payday": end, "payday_day": payday,
         "cycle_discretionary_sgd": spent, "current_cash_sgd": current,
         "projected_cash_sgd": scenario["ending_balance"],
         "days_to_payday": scenario["days"], "daily_spend_sgd": rate,

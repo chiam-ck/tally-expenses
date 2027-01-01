@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} — Payday{% endblock %}
+{% block main_class %}dash{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% include "_settings_tabs.html" %}
+<section class="card">
+  <h2>Monthly payday</h2>
+  <p class="note">Shared by the cash forecast and pay-cycle summary. A day beyond the end of a short month uses that month's last day. Changing it adjusts reporting boundaries, not ledger entries.</p>
+  <form method="post" action="/settings/payday" class="forecast-form">
+    <label>Day of month<input type="number" name="payday_day" min="1" max="31" step="1" value="{{ payday_day }}" required></label>
+    <button type="submit">Save payday</button>
+  </form>
+</section>
+{% endblock %}

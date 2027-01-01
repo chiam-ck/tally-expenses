@@ -1,7 +1,9 @@
 """Read-only cash scenarios, separate from the posted ledger."""
 from datetime import date, timedelta
+from calendar import monthrange
 from decimal import Decimal, InvalidOperation
 
+DEFAULT_PAYDAY_DAY = 25
 DEFAULT_DAILY_SPEND = Decimal("125.00")
 MAX_FORECAST_DAYS = 90
 CENTS = Decimal("0.01")
@@ -18,18 +20,31 @@ def parse_daily_spend(value: str) -> Decimal:
         raise ValueError("Daily spend must be between S$0 and S$100,000 (up to two decimals).") from None
 
 
-def default_end(today: date) -> date:
-    """Next payday (25th); on payday, forecast to the following 25th."""
-    if today.day < 25:
-        return today.replace(day=25)
-    return (today.replace(day=28) + timedelta(days=4)).replace(day=25)
+def validate_payday_day(day: int) -> int:
+    if type(day) is not int or not 1 <= day <= 31:
+        raise ValueError("Payday must be a whole day of month from 1 to 31.")
+    return day
 
 
-def cycle_start(today: date) -> date:
-    """Start of the current 25th-to-24th payday spending cycle."""
-    if today.day >= 25:
-        return today.replace(day=25)
-    return (today.replace(day=1) - timedelta(days=1)).replace(day=25)
+def _monthly_payday(month: date, payday_day: int) -> date:
+    day = validate_payday_day(payday_day)
+    return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
+
+
+def default_end(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
+    """Next configured payday; on payday, forecast to the following month."""
+    this = _monthly_payday(today, payday_day)
+    if today < this:
+        return this
+    return _monthly_payday(today.replace(day=28) + timedelta(days=4), payday_day)
+
+
+def cycle_start(today: date, payday_day: int = DEFAULT_PAYDAY_DAY) -> date:
+    """Most recent configured payday, clamped to month-end in short months."""
+    this = _monthly_payday(today, payday_day)
+    if today >= this:
+        return this
+    return _monthly_payday(today.replace(day=1) - timedelta(days=1), payday_day)
 
 
 def parse_end(value: str, today: date) -> date:
