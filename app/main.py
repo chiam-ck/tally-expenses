@@ -326,7 +326,9 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
             valid_rate = True
         except ValueError as exc:
             forecast_error = str(exc)
-    scheduled = queries.upcoming_recurring_daily(t, end_date, queries.get_fx_rates())
+    rates = queries.get_fx_rates()
+    cycle_burn = queries.payday_cycle_actuals(t, payday, rates)
+    scheduled = queries.upcoming_recurring_daily(t, end_date, rates)
     scenario = forecast.project(t, end_date, m["net_cash"]["combined_sgd"], rate, scheduled)
     if show_forecast and not forecast_error:
         nw_svg = charts.calendar_cash_forecast_chart(cur_pts, prev_pts, scenario["points"],
@@ -340,7 +342,7 @@ def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
                  next_month_str=next_month_str, show_next=show_next,
                  month_selection=month, show_forecast=show_forecast, daily_spend=rate,
                  is_current_month=is_current_month, forecast=scenario, payday_day=payday,
-                 forecast_error=forecast_error),
+                 forecast_error=forecast_error, cycle_burn=cycle_burn, cycle_today=t),
     )
     if valid_rate:
         response.set_cookie("tally_forecast_spend", str(rate), max_age=365*86400,
@@ -942,21 +944,16 @@ def api_payday(daily_spend: str = "125"):
         raise HTTPException(status_code=400, detail=str(exc)) from None
     t = today()
     payday = queries.payday_day()
-    start, end = forecast.cycle_start(t, payday), forecast.default_end(t, payday)
+    end = forecast.default_end(t, payday)
     next_payday = forecast.next_payday(t, payday)
     rates = queries.get_fx_rates()
     current = queries.dashboard(t)["net_cash"]["combined_sgd"]
-    spent = sum(
-        ((Decimal(str(row["amount"])) * rates.get(row["currency"], Decimal("1"))).quantize(forecast.CENTS)
-         for row in queries.category_spend_rows(start, t)
-         if row["is_discretionary"] and row["category"] not in {"Transfer", "Credit Card Payment"}),
-        Decimal("0.00"),
-    )
+    actuals = queries.payday_cycle_actuals(t, payday, rates)
     scenario = forecast.project(t, end, current, rate, queries.upcoming_recurring_daily(t, end, rates))
     return JSONResponse(_jsonable({
-        "date": t, "cycle_start": start, "payday": next_payday, "payday_day": payday,
+        "date": t, **actuals, "payday": next_payday, "payday_day": payday,
         "forecast_end": end, "forecast_days": scenario["days"],
-        "cycle_discretionary_sgd": spent, "current_cash_sgd": current,
+        "current_cash_sgd": current,
         "projected_cash_sgd": scenario["ending_balance"],
         "days_to_payday": (next_payday - t).days, "daily_spend_sgd": rate,
         "future_planned_sgd": scenario["planned_total"],

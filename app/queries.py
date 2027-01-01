@@ -441,6 +441,22 @@ def category_spend_rows(month_start: date, month_end: date) -> list[dict]:
     )
 
 
+def payday_cycle_actuals(today: date, payday: int, rates: dict[str, Decimal]) -> dict:
+    """Discretionary actuals from the most recent payday through today, inclusive."""
+    from .forecast import cycle_start
+    start = cycle_start(today, payday)
+    elapsed = (today - start).days + 1
+    spent = sum(
+        ((Decimal(str(row["amount"])) * rates.get(row["currency"], Decimal("1"))).quantize(TWO)
+         for row in category_spend_rows(start, today)
+         if row["is_discretionary"] and row["category"] not in {"Transfer", "Credit Card Payment"}),
+        Decimal("0.00"),
+    )
+    return {"cycle_start": start, "cycle_days_elapsed": elapsed,
+            "cycle_discretionary_sgd": spent,
+            "cycle_avg_daily_burn_sgd": (spent / elapsed).quantize(TWO)}
+
+
 def daily_spend(month_start: date, month_end: date,
                 discretionary_only: bool = False) -> dict[date, Decimal]:
     """SGD-equivalent expense total per day (all currencies, via fx_rates).

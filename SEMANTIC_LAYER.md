@@ -83,7 +83,8 @@ All SGD-equivalent, for the **current month** unless noted.
 | **Total expenses (MTD)** | Spend so far this month | Σ of `expense` transactions × `to_sgd`, month-to-date |
 | **Spend by category** | Per-category SGD-equivalent totals | grouped expenses; non-SGD shown with native breakdown |
 | **Days elapsed / remaining** | Position within the month | `today.day` / `days_in_month − day` |
-| **Average daily burn** | Discretionary spend rate | `(discretionary expenses MTD) / days_elapsed` |
+| **Average daily burn (dashboard tile / payday API)** | Actual discretionary spend rate since payday | `cycle_discretionary_sgd / cycle_days_elapsed` (inclusive of today) |
+| **Legacy API average daily burn** | Calendar-month discretionary rate | `(discretionary expenses MTD) / days_elapsed` |
 | **Projected month** | Estimated month-end spend | `total_expenses + avg_daily_burn × days_remaining` |
 
 Note **burn uses only discretionary categories** — fixed costs are excluded so

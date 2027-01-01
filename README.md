@@ -112,15 +112,17 @@ in the following month. The permanently visible projected cash tile shows
 the same future liquid balance (today's cash minus planned and fixed unplanned
 expenses), with the deductions visible and full details in its tooltip. The
 rate can be edited even when the overlay is hidden. Show/hide changes only
-the chart, not the tile. Actual average daily burn, historical balances and
-spending charts remain actuals; the overlay is off by default. No future income, transfers or
+the chart, not the tile. Average daily burn is actual discretionary SGD spend
+from the most recent configured payday through today, divided by elapsed cycle
+days (including today). It resets to day one on payday. This does not change the
+fixed forecast assumption, MTD totals or calendar-month charts; the overlay is off by default. No future income, transfers or
 transactions are created or assumed. The legacy dashboard JSON fields for
 calendar-month extrapolation remain unchanged for API clients.
 
 ### Payday summary API
 
 `GET /api/payday` returns discretionary actual spend from the most recent configured payday
-through today, days to the next payday, `forecast_end` (the preceding day), `forecast_days`, current and projected combined liquid cash,
+through today, `cycle_days_elapsed` (inclusive), `cycle_avg_daily_burn_sgd`, days to the next payday, `forecast_end` (the preceding day), `forecast_days`, current and projected combined liquid cash,
 and the planned/unplanned deductions. The default daily spend is SGD 125;
 `?daily_spend=100` overrides it for a read-only scenario. Uses the same payday
 projection and planned-payment rules as the dashboard, independent of browser

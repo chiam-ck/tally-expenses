@@ -122,11 +122,12 @@ tracks spending without waiting for the next manual snapshot.)
   `txn_date` in current month, grouped by category. (Show MYR column too if any MYR expenses.)
 - **Total expenses (MTD, SGD)** = Σ of the above.
 - **Days elapsed** = `today.day`.
-- **Avg daily burn** = (Σ discretionary categories MTD) / days elapsed, where discretionary =
-  categories with `is_discretionary=true` (currently Transport, Food, Other). NOT total/days — fixed
-  monthly bills must be excluded or the figure explodes early in the month.
-- **Projected month** = Total expenses MTD + (avg daily burn) × (days_in_month − days elapsed).
-  i.e. fixed costs already booked + discretionary run-rate over remaining days.
+- **Avg daily burn (dashboard tile)** = SGD-equivalent discretionary expenses from the most recent
+  configured payday through today, divided by inclusive elapsed cycle days. Excludes transfers,
+  credit card payments and non-discretionary categories. Resets on payday.
+- **Legacy API average daily burn / projected month** retain their calendar-month extrapolation.
+- **Projected cash (dashboard tile)** uses a fixed configurable daily allowance (default SGD 125),
+  future planned payments and current cash through the day before payday, independent of actual burn.
 
 ## 6. Pages (Jinja, server-rendered, system-aware light/dark theme)
 
@@ -135,7 +136,7 @@ text `#eef2f8`, muted `#93a0b8`, accent `#3b82f6`. Mobile-first, `max-width:460p
 
 ### `GET /` — Dashboard
 KPI band (Net SGD / Net MYR / Combined), latest-balance table, spend-by-category table (flag
-discretionary), Total / Days elapsed / Avg daily burn / Projected month. Links to the two forms.
+discretionary), Total MTD / calendar days elapsed / payday-cycle avg daily burn / projected cash before payday. Links to the two forms.
 
 ### `GET /balance` — Balance capture form
 - One number input per **active** account, pre-filled with the latest balance per account.
@@ -249,8 +250,8 @@ the tailscale interface, and a `pg_hba.conf` line permitting app-host's tailnet 
    flow **expense**; appended to `transactions` and the CASH_SGD latest balance auto-adjusts down by 12.
 4. Running the recurring poster on a day a template is due appends exactly one row; running it again
    the same day appends nothing.
-5. Avg daily burn uses only discretionary categories; Projected month = booked MTD + burn × remaining
-   days (no fixed-cost explosion).
+5. The dashboard avg daily burn uses only discretionary categories within the inclusive payday cycle;
+   projected cash uses a fixed daily assumption independent of actual burn. Calendar-month metrics remain MTD.
 6. Killing the LiteLLM endpoint still lets `/log` parse via regex and log successfully.
 7. App reachable from a tailnet device at app-host's address; not reachable publicly (no Funnel).
 

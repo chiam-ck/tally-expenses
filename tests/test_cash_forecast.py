@@ -48,13 +48,32 @@ class CashForecastTests(TestCase):
             self.assertEqual(result.status_code,200)
             self.assertEqual(result.json(),dict(date=t.isoformat(),cycle_start=start.isoformat(),
                 payday=payday.isoformat(),payday_day=25,forecast_end=end.isoformat(),forecast_days=23,
-                cycle_discretionary_sgd=131.0,current_cash_sgd=10000.0,
+                cycle_discretionary_sgd=131.0,cycle_days_elapsed=8,cycle_avg_daily_burn_sgd=16.38,current_cash_sgd=10000.0,
                 projected_cash_sgd=6625.0,days_to_payday=24,daily_spend_sgd=125.0,
                 future_planned_sgd=500.0,future_unplanned_sgd=2875.0))
             spend.assert_called_once_with(start,t)
             planned.assert_called_once_with(t,end,rates)
             self.assertEqual(client.get("/api/payday?daily_spend=100").json()["projected_cash_sgd"],7200.0)
             self.assertEqual(client.get("/api/payday?daily_spend=-1").status_code,400)
+
+    def test_cycle_actuals_inclusive_reset_short_month_and_filtering(self):
+        rows = [dict(category="Food",is_discretionary=True,currency="SGD",amount=D("70")),
+                dict(category="Food",is_discretionary=True,currency="MYR",amount=D("100")),
+                dict(category="Allowance",is_discretionary=False,currency="SGD",amount=D("1000")),
+                dict(category="Transfer",is_discretionary=True,currency="SGD",amount=D("200")),
+                dict(category="Credit Card Payment",is_discretionary=True,currency="SGD",amount=D("300"))]
+        rates = {"SGD":D(1),"MYR":D(".31")}
+        cases = [(date(2027,1,2),26,date(2026,12,26),8,D("12.62")),
+                 (date(2027,1,26),26,date(2027,1,26),1,D("101.00")),
+                 (date(2027,3,1),31,date(2027,2,28),2,D("50.50"))]
+        for today, payday, start, days, avg in cases:
+            with self.subTest(today=today), patch.object(queries,"category_spend_rows",return_value=rows) as spend:
+                actuals = queries.payday_cycle_actuals(today,payday,rates)
+                spend.assert_called_once_with(start,today)
+                self.assertEqual(actuals,dict(cycle_start=start,cycle_days_elapsed=days,
+                    cycle_discretionary_sgd=D("101.00"),cycle_avg_daily_burn_sgd=avg))
+        with patch.object(queries,"category_spend_rows",return_value=[]):
+            self.assertEqual(queries.payday_cycle_actuals(date(2027,1,26),26,rates)["cycle_avg_daily_burn_sgd"],D("0.00"))
 
     def test_configured_payday_rollover_and_short_month(self):
         self.assertEqual(forecast.cycle_start(date(2027,1,1),26),date(2026,12,26))
@@ -161,6 +180,7 @@ class CashForecastTests(TestCase):
              patch.object(queries,"dashboard",return_value=metrics), \
              patch.object(queries,"balance_history_calendar_month",return_value=[{"snap_date":today,"net_sgd":10000,"net_myr":0}]), \
              patch.object(queries,"daily_spend",return_value={today:D(200)}), \
+             patch.object(queries,"category_spend_rows",return_value=[dict(category="Food",is_discretionary=True,currency="SGD",amount=D(700))]) as cycle_spend, \
              patch.object(queries,"fx_rates_detail",return_value=[]), \
              patch.object(queries,"accounts",return_value=[]), \
              patch.object(queries,"categories",return_value=[]), \
@@ -181,7 +201,10 @@ class CashForecastTests(TestCase):
             self.assertIn("Planned −S$342.71",off.text)
             self.assertIn("Unplanned −S$3,000.00",off.text)
             self.assertIn("S$6,657.29",off.text)  # 10,000 - 342.71 - 24 × 125
-            self.assertIn("6.45",off.text)  # actual burn is still actual
+            self.assertIn("Avg daily burn · payday cycle",off.text)
+            self.assertIn("100.00",off.text)  # 700 / 7 days, not calendar MTD 6.45
+            self.assertIn("25 Dec–31 Dec (7d)",off.text)
+            cycle_spend.assert_called_once_with(date(2026,12,25),today)
             on=client.get("/?forecast_view=1")
             self.assertEqual(on.status_code,200)
             self.assertIn("6,657.29",on.text)
