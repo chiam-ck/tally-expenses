@@ -326,3 +326,59 @@ class CashForecastTests(TestCase):
         # Clamping a 31st payday in February resets the selected period correctly.
         self.assertEqual(forecast.cycle_start(date(2027,3,1),31),date(2027,2,28))
         self.assertEqual(forecast.default_end(date(2027,3,1),31),date(2027,3,30))
+
+    def test_explicit_chart_only_income_allocation(self):
+        import json,os
+        from datetime import timedelta
+        start=date(2026,1,24)
+        original=[dict(snap_date=start+timedelta(days=i),combined_sgd=D(v))
+                  for i,v in enumerate(("5000","5900","5800","5500"))]
+        txn=dict(txn_id="synthetic-income",txn_date=date(2026,1,25),flow="income",
+                 category="Allowance",amount=D("900"),currency="SGD",source="manual")
+        conf={"synthetic-income":{"actual_date":"2026-01-25","reporting_date":"2026-01-26"}}
+        with patch.dict(os.environ,{"TALLY_CASH_REPORTING_DATES":json.dumps(conf)}), \
+             patch.object(queries,"_today",return_value=date(2026,1,27)), \
+             patch.object(queries,"balance_history_range",return_value=original), \
+             patch.object(queries,"get_fx_rates",return_value={"SGD":D(1)}), \
+             patch.object(queries.db,"query",return_value=[txn]) as read, \
+             patch.object(queries.db,"execute",side_effect=AssertionError("must not write")):
+            out=queries.cash_reporting_history(start,date(2026,1,27))
+            self.assertEqual([r["combined_sgd"] for r in out],[D(5000),D(5000),D(5800),D(5500)])
+            self.assertEqual([r["reporting_adjustment_sgd"] for r in out],[D(0),D(900),D(0),D(0)])
+            self.assertEqual(original[1]["combined_sgd"],D(5900))
+            self.assertEqual(read.call_args.args[1],{"ids":["synthetic-income"]})
+
+    def test_no_allocation_or_ineligible_transaction_preserves_history(self):
+        import json,os
+        d=date(2026,1,25)
+        original=[dict(snap_date=d,combined_sgd=D(5900))]
+        conf={"synthetic-income":{"actual_date":"2026-01-25","reporting_date":"2026-01-26"}}
+        txn=dict(txn_id="synthetic-income",txn_date=d,flow="income",
+                 category="Transfer",amount=D(900),currency="SGD",source="manual")
+        with patch.object(queries,"_today",return_value=date(2026,1,27)), \
+             patch.object(queries,"balance_history_range",return_value=original), \
+             patch.object(queries,"get_fx_rates",return_value={"SGD":D(1)}), \
+             patch.object(queries.db,"query",return_value=[txn]) as read:
+            with patch.dict(os.environ,{"TALLY_CASH_REPORTING_DATES":"{}"}):
+                self.assertEqual(queries.cash_reporting_history(d,d),original)
+                read.assert_not_called()
+            with patch.dict(os.environ,{"TALLY_CASH_REPORTING_DATES":json.dumps(conf)}):
+                self.assertEqual(queries.cash_reporting_history(d,d)[0]["combined_sgd"],D(5900))
+                self.assertEqual(queries.cash_reporting_history(date(2026,1,26),date(2026,1,26)),original)
+            with patch.dict(os.environ,{"TALLY_CASH_REPORTING_DATES":"not JSON"}):
+                self.assertEqual(queries.cash_reporting_history(d,d),original)
+
+    def test_allocation_uses_actual_transaction_amount_and_fx_not_hardcoded(self):
+        import json,os
+        d=date(2026,1,24)
+        original=[dict(snap_date=d,combined_sgd=D("6000.01")),dict(snap_date=date(2026,1,25),combined_sgd=D("5990.01"))]
+        txn=dict(txn_id="salary-myr",txn_date=d,flow="income",category="Allowance",
+                 amount=D("333.33"),currency="MYR",source="manual")
+        conf={"salary-myr":{"actual_date":"2026-01-24","reporting_date":"2026-01-26"}}
+        with patch.dict(os.environ,{"TALLY_CASH_REPORTING_DATES":json.dumps(conf)}), \
+             patch.object(queries,"_today",return_value=date(2026,1,27)), \
+             patch.object(queries,"balance_history_range",return_value=original), \
+             patch.object(queries,"get_fx_rates",return_value={"SGD":D(1),"MYR":D(".30")}), \
+             patch.object(queries.db,"query",return_value=[txn]):
+            out=queries.cash_reporting_history(d,date(2026,1,25))
+            self.assertEqual([r["combined_sgd"] for r in out],[D("5900.01"),D("5890.01")])

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import calendar
+import json
+import logging
+import os
 import re
 from datetime import date, datetime
 from decimal import Decimal
@@ -853,6 +856,63 @@ def balance_history_range(start: date, end: date) -> list[dict]:
         """,
         {"start": start, "end": end},
     )
+
+
+def cash_reporting_history(start: date, end: date) -> list[dict]:
+    """Pay-cycle chart history with explicit one-off income date allocations.
+
+    The private deployment config maps exact transaction IDs to their original
+    and reporting dates. Only manual external income can be deferred. Nothing
+    here changes a ledger row, a bank balance snapshot or actual cash.
+    """
+    rows = balance_history_range(start, end)
+    raw = os.environ.get("TALLY_CASH_REPORTING_DATES", "{}")
+    if raw == "{}" or not rows:
+        return rows
+    log = logging.getLogger(__name__)
+    try:
+        configured = json.loads(raw)
+        if not isinstance(configured, dict):
+            raise ValueError("expected transaction ID map")
+        allocations = {}
+        for txn_id, item in configured.items():
+            if not isinstance(item, dict) or set(item) != {"actual_date", "reporting_date"}:
+                raise ValueError("expected actual_date and reporting_date")
+            actual = date.fromisoformat(item["actual_date"])
+            reporting = date.fromisoformat(item["reporting_date"])
+            if not actual < reporting <= _today():
+                raise ValueError("reporting date must be later than actual date and not in the future")
+            if actual <= end and reporting > start:
+                allocations[txn_id] = (actual, reporting)
+    except (TypeError, ValueError):
+        log.error("Invalid TALLY_CASH_REPORTING_DATES; chart uses unadjusted history")
+        return rows
+    if not allocations:
+        return rows
+
+    # Exact source IDs only, and only authenticated user-logged external income.
+    txns = db.query(
+        """SELECT txn_id, txn_date, flow, category, amount, currency, source
+           FROM transactions WHERE txn_id = ANY(%(ids)s)""",
+        {"ids": list(allocations)},
+    )
+    rates = get_fx_rates()
+    adjustments = []
+    for txn in txns:
+        actual, reporting = allocations[txn["txn_id"]]
+        if (txn["txn_date"] != actual or txn["flow"] != "income" or
+                txn["source"] != "manual" or txn["category"] in {"Transfer", "Credit Card Payment"} or
+                d2(txn["amount"]) <= 0 or txn["currency"] not in rates):
+            log.warning("Ignored an ineligible cash reporting allocation")
+            continue
+        amount = (d2(txn["amount"]) * rates[txn["currency"]]).quantize(TWO)
+        adjustments.append((actual, reporting, amount))
+    return [
+        {**row, "combined_sgd": d2(row["combined_sgd"]) - delta, "reporting_adjustment_sgd": delta}
+        for row in rows
+        for delta in [sum((amount for actual, reporting, amount in adjustments
+                          if actual <= row["snap_date"] < reporting), Decimal("0.00"))]
+    ]
 
 
 def balance_history_calendar_month(year: int, month: int) -> list[dict]:

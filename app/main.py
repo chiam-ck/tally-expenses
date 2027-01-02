@@ -219,14 +219,18 @@ def page_dashboard(request: Request, cycle: str = "", month: str = "",
 
     def series(first, end, days):
         result = [None] * days
-        for row in queries.balance_history_range(first, end):
+        adjusted = False
+        for row in queries.cash_reporting_history(first, end):
             i = (row["snap_date"] - first).days
             if 0 <= i < days and row["snap_date"] <= end:
-                result[i] = (row["snap_date"].strftime("%-d %b"), float(queries.d2(row["combined_sgd"])))
-        return result
+                adjustment = bool(row.get("reporting_adjustment_sgd"))
+                adjusted |= adjustment
+                label = row["snap_date"].strftime("%-d %b") + (" (payday allocation)" if adjustment else "")
+                result[i] = (label, float(queries.d2(row["combined_sgd"])))
+        return result, adjusted
 
-    cur_pts = series(selected_start, through, cycle_days)
-    prev_pts = series(previous_start, previous_end, previous_days)
+    cur_pts, cur_adjusted = series(selected_start, through, cycle_days)
+    prev_pts, prev_adjusted = series(previous_start, previous_end, previous_days)
     if current_cycle:
         # Exactly the same actual anchor whether forecast is hidden or shown.
         cur_pts[(t-selected_start).days] = (t.strftime("%-d %b"), float(m["net_cash"]["combined_sgd"]))
@@ -291,7 +295,8 @@ def page_dashboard(request: Request, cycle: str = "", month: str = "",
                  prev_cycle=previous_start.isoformat(), next_cycle=following_start.isoformat(),
                  show_next=not current_cycle, show_forecast=show_forecast, daily_spend=rate,
                  is_current_cycle=current_cycle, forecast=scenario, payday_day=payday,
-                 forecast_error=forecast_error),
+                 forecast_error=forecast_error, cur_adjusted=cur_adjusted,
+                 chart_adjusted=cur_adjusted or prev_adjusted),
     )
     if valid_rate:
         response.set_cookie("tally_forecast_spend", str(rate), max_age=365*86400,

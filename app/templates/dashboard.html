@@ -19,7 +19,7 @@
 <!-- HERO: liquid cash + trend -->
 <section class="hero">
   <div class="hero-main">
-    <div class="hero-label">{% if is_current_cycle %}Liquid cash · Combined SGD{% else %}Cycle-end liquid cash · Combined SGD{% endif %} <span class="muted">(payday cycle)</span></div>
+    <div class="hero-label">{% if is_current_cycle %}Liquid cash · Combined SGD{% else %}Cycle-end {% if cur_adjusted %}reporting {% endif %}cash · Combined SGD{% endif %} <span class="muted">(payday cycle)</span></div>
     <div class="hero-value">{% if hero_cash is not none %}{{ hero_cash | money }}{% else %}—{% endif %}</div>
     {% if is_current_cycle %}<div class="hero-sub">
       <span class="chip"><i class="swatch sgd"></i>Net SGD <b>{{ m.net_cash.SGD | money }}</b></span>
@@ -39,6 +39,7 @@
     </div>
   </div>
   <div class="hero-chart">{{ nw_svg | safe }}</div>
+  {% if chart_adjusted %}<p class="note">Payday reporting adjustment: explicitly allocated early income is shown in its reporting cycle. Actual bank balances and ledger dates are unchanged.</p>{% endif %}
   <div class="forecast-panel">
     <form method="get" action="/" class="forecast-form">
       {% if not is_current_cycle %}
@@ -108,7 +109,7 @@
     <div class="tile accent">
       <div class="t-label">Closing cash · {{ cycle_end.strftime('%d %b %Y') }}</div>
       <div class="t-value">{% if hero_cash is not none %}S${{ hero_cash | money }}{% else %}—{% endif %}</div>
-      <div class="t-foot">Actual carry-forward balance</div>
+      <div class="t-foot">{% if cur_adjusted %}Payday-adjusted chart balance{% else %}Actual carry-forward balance{% endif %}</div>
     </div>
     {% endif %}
   </section>

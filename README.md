@@ -109,6 +109,14 @@ aligned by elapsed cycle day (even in short months); current dates label the
 axis and each point identifies its own original date. Earlier cycles show
 closing cash and historical spending, never a fabricated historical forecast.
 The latest account balances remain live and are explicitly labelled as such.
+If income actually arrives before its reporting payday, an owner may configure
+an explicit one-off chart allocation in the private instance environment:
+`TALLY_CASH_REPORTING_DATES='{"synthetic-txn-id":{"actual_date":"2026-01-24","reporting_date":"2026-01-26"}}'`.
+Only matching positive, manually logged external income is eligible. The display
+subtracts the income from each daily chart balance from its actual date until
+(but excluding) the reporting date, and labels adjusted points. This does not
+alter the ledger or bank snapshots, calculate salary, or shift any other income.
+No allocation is applied by default.
 
 Select **Show cash forecast** to add the amber projection to the current-cycle
 chart. It begins at today's live liquid cash and deducts future planned
