@@ -7,9 +7,9 @@
 
 <div class="dash-head">
   <h2 style="margin:0">Planned Payments</h2>
-  <span class="pill">{{ items | length }} payments</span>
+  <span class="pill">{{ items | length }} current · {{ archived_items | length }} archived</span>
 </div>
-<p class="note">One-time payments are due once on the payment date. Monthly recurring charges (MRC) repeat monthly or every 30 days. Annual recurring charges (ARC) repeat yearly. In short months, days past month-end fall on the last day. Tally posts due payments at 05:00. Email pipeline payments appear in the forecast only.</p></p>
+<p class="note">One-time payments are due once on the payment date. Monthly recurring charges (MRC) repeat monthly or every 30 days. Annual recurring charges (ARC) repeat yearly. In short months, days past month-end fall on the last day. Tally posts due payments at 05:00. Email pipeline payments appear in the forecast only. Expired definitions move to the archive automatically after their final payment date.</p>
 
 <div class="rec-list">
 {% for r in items %}
@@ -48,9 +48,37 @@
     </div>
   </div>
 {% else %}
-  <p class="muted">No planned payments yet — add one below.</p>
+  <p class="muted">No current planned payments — add one below.</p>
 {% endfor %}
 </div>
+
+{% if archived_items %}
+<details id="expired-payments" style="margin-top:1rem;margin-bottom:1rem">
+  <summary>Archived / expired payments ({{ archived_items | length }})</summary>
+  <p class="note">Past one-time payment dates and ended recurring schedules. The original definitions and all transaction history remain intact. Expired does not mean paid.</p>
+  <div class="rec-list" style="margin-top:.75rem">
+    {% for r in archived_items %}
+      <div class="rec-item row-off">
+        <div class="rec-top">
+          <div class="rec-name">{{ r.name }}</div>
+          <div class="rec-amount">{{ r.amount | money }} <span class="muted">{{ r.currency }}</span></div>
+        </div>
+        <div class="rec-meta muted">{{ r.account_id }} · {{ r.category }} · {{ r.flow }}</div>
+        <div class="rec-sched">
+          <span class="tag">{{ r.charge_type }}</span>
+          <span class="tag">Expired</span>
+          {% if r.charge_type == 'OTC' %}Payment date{% else %}Ended{% endif %} {{ r.expired_on }}
+          {% if r.external_pipeline %}<span class="tag freq-30">Email pipeline</span>{% endif %}
+        </div>
+        {% if r.note %}<div class="rec-note muted">{{ r.note }}</div>{% endif %}
+        <div class="rec-actions">
+          <a class="btn-link rec-edit" href="/settings/recurring?edit={{ r.recur_id }}#form">Edit / reschedule</a>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 
 <h2 id="form">{% if editing %}Edit “{{ editing.name }}” ({{ editing.recur_id }}){% else %}Add a planned payment{% endif %}</h2>
 <form class="card" method="post"

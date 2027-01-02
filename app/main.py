@@ -24,7 +24,7 @@ from urllib.parse import quote, urlencode
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, charts, db, forecast, fx, jobs, llm, queries
+from . import auth, charts, db, forecast, fx, jobs, llm, queries, schedules
 from .db import SGT
 from .transaction_ids import make_txn_id
 
@@ -652,12 +652,16 @@ def _parse_recurring_form(form, allow_existing_inactive: str | None = None) -> d
 @app.get("/settings/recurring", response_class=HTMLResponse)
 def page_recurring(request: Request, edit: str = ""):
     editing = queries.get_recurring(edit) if edit else None
-    today = datetime.now(SGT).date()
-    items = queries.list_recurring()
-    for r in items:
-        r["next_due"] = jobs.next_due(r, today, strictly_after=True)
+    current_day = today()
+    items, archive = [], []
+    for row in queries.list_recurring():
+        if schedules.is_expired(row, current_day):
+            archive.append({**row, "expired_on": schedules.expiry_date(row)})
+        else:
+            items.append({**row, "next_due": jobs.next_due(row, current_day, strictly_after=True)})
     items = jobs.sort_recurring_for_display(items)
-    ctx = base_ctx(request, active_tab="recurring", items=items,
+    archive.sort(key=lambda row: (row["expired_on"], row["recur_id"]), reverse=True)
+    ctx = base_ctx(request, active_tab="recurring", items=items, archived_items=archive,
                    editing=editing, months=MONTHS)
     current_account_id = editing["account_id"] if editing else None
     ctx["recurring_accounts"] = [
@@ -798,9 +802,11 @@ def _planned_payment_view(row: dict) -> dict:
 
 
 @app.get("/api/planned-payments")
-def api_planned_payments():
-    """List forecast definitions, including inactive and completed OTCs."""
-    items = [_planned_payment_view(row) for row in queries.list_recurring()]
+def api_planned_payments(include_archived: bool = True):
+    """List definitions; optionally hide expired definitions without changing them."""
+    current_day = today()
+    items = [_planned_payment_view(row) for row in queries.list_recurring()
+             if include_archived or not schedules.is_expired(row, current_day)]
     return {"payments": items, "count": len(items)}
 
 

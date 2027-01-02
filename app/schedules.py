@@ -27,3 +27,23 @@ def is_due(r: dict, target: date) -> bool:
     if freq == "yearly" and target.month != r.get("month_of_year"):
         return False
     return target.day == month_end_day(r["day_of_month"], target.year, target.month)
+
+
+def expiry_date(payment: dict) -> date | None:
+    """Last date a definition can be due; OTCs expire after their one payment day.
+
+    Some legacy OTC records have a later end date, but is_due() still permits
+    only start_date. For recurring payments the explicit end date is inclusive.
+    """
+    end = payment.get("end_date")
+    if payment.get("charge_type") == "OTC":
+        start = payment.get("start_date")
+        if start and end:
+            return min(start, end)
+        return start or end
+    return end
+
+
+def is_expired(payment: dict, today: date) -> bool:
+    cutoff = expiry_date(payment)
+    return cutoff is not None and cutoff < today

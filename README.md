@@ -99,6 +99,18 @@ Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
 
+### Expired planned-payment archive
+
+The Planned Payments page automatically groups expired definitions in a
+collapsed archive: OTCs after their payment date, and MRC/ARC after their
+explicit end date. A payment due today remains current until the next
+Singapore calendar day. Paused but unexpired definitions remain visible.
+The archive is date-derived and requires no timer, cleanup writes or deletion.
+An expired definition is not proof of payment; it can still be inspected or
+rescheduled. Historical transactions and balances are untouched.
+The planned-payments JSON list still returns all definitions by default;
+`GET /api/planned-payments?include_archived=false` excludes expired definitions.
+
 ### Payday-cycle dashboard
 
 The dashboard follows the configured payday through the calendar day before the
