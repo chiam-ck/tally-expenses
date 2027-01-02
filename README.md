@@ -99,25 +99,26 @@ Review bounded schedules individually before reclassifying any as OTC.
 OTC uses `start_date` as its exact due date. The form also sets the legacy
 end date to that day so older posters respect the same window.
 
-### Calendar-month dashboard and payday forecast (v1.15.1)
+### Payday-cycle dashboard
 
-The current and previous calendar months remain aligned by day of month. Select
-**Show cash forecast** to overlay the amber projected cash line on the same
-chart; when payday is in the following month the chart extends into that month.
-The forecast anchors to today's combined SGD liquid cash and subtracts future
-planned expenses (including email-managed OTC/MRC/ARC) and the fixed daily
-unplanned allowance through the day before the configured next payday; payday-dated charges are not included. The default
-is S$125/day, remembered in a browser cookie. On payday the next payday is
-in the following month. The permanently visible projected cash tile shows
-the same future liquid balance (today's cash minus planned and fixed unplanned
-expenses), with the deductions visible and full details in its tooltip. The
-rate can be edited even when the overlay is hidden. Show/hide changes only
-the chart, not the tile. Average daily burn is actual discretionary SGD spend
-from the most recent configured payday through today, divided by elapsed cycle
-days (including today). It resets to day one on payday. This does not change the
-fixed forecast assumption, MTD totals or calendar-month charts; the overlay is off by default. No future income, transfers or
-transactions are created or assumed. The legacy dashboard JSON fields for
-calendar-month extrapolation remain unchanged for API clients.
+The dashboard follows the configured payday through the calendar day before the
+next payday. All spending totals, category breakdown, elapsed days, average
+discretionary burn, and daily bars use that same inclusive cycle. Navigate
+previous cycles with the arrows. The cash chart overlays the previous cycle
+aligned by elapsed cycle day (even in short months); current dates label the
+axis and each point identifies its own original date. Earlier cycles show
+closing cash and historical spending, never a fabricated historical forecast.
+The latest account balances remain live and are explicitly labelled as such.
+
+Select **Show cash forecast** to add the amber projection to the current-cycle
+chart. It begins at today's live liquid cash and deducts future planned
+OTC/MRC/ARC expenses and the fixed daily unplanned allowance through the day
+before payday. Payday-dated expenses and unposted income are excluded. The
+default is S$125/day (editable and remembered in the browser). The projected
+cash tile remains visible whether the line is shown or hidden. No transactions,
+salary posts, or balance updates are created. Average daily burn is actual
+discretionary spend divided by elapsed cycle days, not the forecast assumption.
+The legacy calendar-month /api/dashboard JSON and weekly digest are unchanged.
 
 ### Payday summary API
 

@@ -351,6 +351,101 @@ def calendar_cash_forecast_chart(current: list, previous: list, points: list[dic
     return "".join(parts)
 
 
+def payday_cash_chart(current: list, previous: list, points: list[dict],
+                      start, end, previous_start, previous_end,
+                      width: int = 760, height: int = 270) -> str:
+    """Compare actual pay cycles by elapsed day; overlay only a current-cycle forecast."""
+    from datetime import timedelta
+    from html import escape
+
+    def actual(series):
+        return [(i, label, _f(value)) for i, item in enumerate(series) if item is not None
+                for label, value in [item]]
+
+    days = (end - start).days + 1
+    previous_days = (previous_end - previous_start).days + 1
+    n_slots = max(days, previous_days)
+    pts_c, pts_p = actual(current), actual(previous)
+    pts_f = [((p["date"]-start).days, p["date"].strftime("%d %b %Y"), _f(p["balance"]))
+             for p in points]
+    if pts_f:
+        anchor = pts_f[0]
+        pts_c = [p for p in pts_c if p[0] < anchor[0]] + [anchor]
+    values = [v for _, _, v in pts_c + pts_p + pts_f]
+    if not values:
+        return _empty(width, height)
+    lo, hi = min(values), max(values)
+    span = (hi-lo) or max(abs(hi)*.05, 1)
+    lo -= span*.08
+    hi += span*.08
+    left, right, top, bottom = 76, 24, 43, 38
+
+    def x(i):
+        return left + (width-left-right)*i/max(n_slots-1, 1)
+
+    def y(v):
+        return top + (height-top-bottom)*(hi-v)/(hi-lo)
+
+    def label(a, b):
+        return f"{a.strftime('%-d %b %Y')}–{b.strftime('%-d %b %Y')}"
+
+    cur_label = label(start, end)
+    prev_label = label(previous_start, previous_end)
+    cls = "chart forecast-chart" if points else "chart cycle-chart"
+    parts = [f'<svg viewBox="0 0 {width} {height}" class="{cls}" role="img" aria-label="Payday cycle liquid cash in SGD; previous cycle aligned by elapsed day" preserveAspectRatio="xMidYMid meet">']
+    for frac in (0, .25, .5, .75, 1):
+        v = hi-(hi-lo)*frac
+        py = y(v)
+        parts.append(f'<line x1="{left}" y1="{py:.1f}" x2="{width-right}" y2="{py:.1f}" class="chart-grid"/>')
+        parts.append(f'<text x="{left-9}" y="{py+4:.1f}" class="chart-axis" text-anchor="end">{_money(v)}</text>')
+    if lo < 0 < hi:
+        parts.append(f'<line x1="{left}" y1="{y(0):.1f}" x2="{width-right}" y2="{y(0):.1f}" stroke="#f87171" stroke-dasharray="3,3"/>')
+
+    def draw(pts, color, name, dash="", dots=True):
+        segments = [[]]
+        for item in pts:
+            if segments[-1] and item[0] != segments[-1][-1][0]+1:
+                segments.append([])
+            segments[-1].append(item)
+        for segment in segments:
+            if len(segment) >= 2:
+                coords = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, _, v in segment)
+                attr = f' stroke-dasharray="{dash}"' if dash else ""
+                parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.3"{attr} stroke-linejoin="round" stroke-linecap="round"/>')
+        if dots:
+            for i, lbl, v in pts:
+                r = 3.4 if i == pts[-1][0] else 2
+                parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="{r}" fill="{color}"><title>{escape(name)} · {escape(lbl)} · S${v:,.2f}</title></circle>')
+
+    draw(pts_p, "#94a3b8", prev_label, "5 4")
+    draw(pts_c, "#3b82f6", cur_label)
+    draw(pts_f, "#f59e0b", "Forecast", "6 4", dots=False)
+    for offset, (i, lbl, val) in enumerate(pts_f):
+        scheduled = _f(points[offset]["planned"])
+        color = "#3b82f6" if offset == 0 else "#f59e0b"
+        r = 4 if offset in (0,len(points)-1) or scheduled else 2
+        tip = f'{"Actual" if offset == 0 else "Forecast"} {lbl} · S${val:,.2f}'
+        if scheduled:
+            tip += f' · scheduled S${scheduled:,.2f}'
+        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(val):.1f}" r="{r}" fill="{color}"><title>{escape(tip)}</title></circle>')
+
+    # Label current-cycle dates, not calendar day-of-month; if the longer prior
+    # cycle has extra days, retain those slots without pretending they exist now.
+    ticks = list(range(0, days, 7))
+    if days-1-ticks[-1] < 3 and len(ticks) > 1:
+        ticks[-1] = days-1
+    elif ticks[-1] != days-1:
+        ticks.append(days-1)
+    for i in ticks:
+        lbl = (start + timedelta(days=i)).strftime("%-d %b")
+        parts.append(f'<text x="{x(i):.1f}" y="{height-10}" class="chart-axis" text-anchor="middle">{escape(lbl)}</text>')
+    parts.append(f'<text x="{left}" y="14" class="chart-legend"><tspan fill="#94a3b8">○ {escape(prev_label)}</tspan><tspan dx="12" fill="#3b82f6">● {escape(cur_label)}</tspan></text>')
+    if points:
+        parts.append(f'<text x="{left}" y="30" class="chart-legend" fill="#f59e0b">– – Forecast to {end.strftime("%d %b")} · large dots: planned payments / endpoint</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 # ── optional forward cash scenario ───────────────────────────────────────
 
 def cash_forecast_chart(points: list[dict], width: int = 760, height: int = 240) -> str:

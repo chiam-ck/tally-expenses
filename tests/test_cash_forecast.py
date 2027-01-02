@@ -177,9 +177,10 @@ class CashForecastTests(TestCase):
         client.cookies.set(auth.COOKIE_NAME,auth.TOKEN)
         with patch.object(main,"today",return_value=today), \
              patch.object(queries,"payday_day",return_value=25), \
-             patch.object(queries,"dashboard",return_value=metrics), \
-             patch.object(queries,"balance_history_calendar_month",return_value=[{"snap_date":today,"net_sgd":10000,"net_myr":0}]), \
-             patch.object(queries,"daily_spend",return_value={today:D(200)}), \
+             patch.object(queries,"net_cash",return_value={"SGD":D("10000"),"MYR":D(0)}), \
+             patch.object(queries,"fx_rate",return_value=D(".31")), \
+             patch.object(queries,"balance_history_range",side_effect=lambda a,b: [{"snap_date":b,"combined_sgd":D("10000") if b == today else D("8800")}]) as history, \
+             patch.object(queries,"daily_spend",return_value={today:D(200)}) as daily, \
              patch.object(queries,"category_spend_rows",return_value=[dict(category="Food",is_discretionary=True,currency="SGD",amount=D(700))]) as cycle_spend, \
              patch.object(queries,"fx_rates_detail",return_value=[]), \
              patch.object(queries,"accounts",return_value=[]), \
@@ -205,6 +206,15 @@ class CashForecastTests(TestCase):
             self.assertIn("100.00",off.text)  # 700 / 7 days, not calendar MTD 6.45
             self.assertIn("25 Dec–31 Dec (7d)",off.text)
             cycle_spend.assert_called_once_with(date(2026,12,25),today)
+            daily.assert_called_once_with(date(2026,12,25),today,discretionary_only=True)
+            self.assertEqual(history.call_args_list[0].args,(date(2026,12,25),today))
+            self.assertEqual(history.call_args_list[1].args,(date(2026,11,25),date(2026,12,24)))
+            self.assertIn("Total cycle spend",off.text)
+            self.assertIn("Spend by category · pay cycle",off.text)
+            self.assertIn("Daily discretionary spend · pay cycle",off.text)
+            self.assertNotIn("Total MTD",off.text)
+            self.assertIn("700.00",off.text)
+            self.assertIn('7<span class="t-of">/ 31',off.text)
             on=client.get("/?forecast_view=1")
             self.assertEqual(on.status_code,200)
             self.assertIn("6,657.29",on.text)
@@ -218,8 +228,8 @@ class CashForecastTests(TestCase):
             self.assertEqual(re.search(tile,off.text,re.S).group(),re.search(tile,on.text,re.S).group())
             self.assertIn("Fixed unplanned × 24d (125.00/day)",on.text)
             self.assertEqual(on.text.count('class="chart forecast-chart"'),1)
-            self.assertIn("December 2026",on.text)
-            self.assertIn("November 2026",on.text)
+            self.assertIn("25 Dec 2026–24 Jan 2027",on.text)
+            self.assertIn("25 Nov 2026–24 Dec 2026",on.text)
             self.assertIn("Forecast to 24 Jan",on.text)
             self.assertIn("Daily discretionary spend",on.text)
             # Old custom cutoff query is ignored: payday is the only endpoint.
@@ -237,10 +247,17 @@ class CashForecastTests(TestCase):
             self.assertIn('value="90.00"',custom_hidden.text)
             again=client.get("/?forecast_view=1&daily_spend=100")
             self.assertIn('value="100.00"',again.text)
-            historical=client.get("/?month=2026-11&forecast_view=1")
+            historical=client.get("/?cycle=2026-11-25&forecast_view=1")
             self.assertNotIn('class="chart forecast-chart"',historical.text)
-            self.assertIn("Show forecast on current month",historical.text)
-            self.assertIn("S$7,257.29",historical.text)
+            self.assertIn("Show forecast on current pay cycle",historical.text)
+            self.assertIn("Closing cash · 24 Dec 2026",historical.text)
+            self.assertIn("S$8,800.00",historical.text)
+            self.assertNotIn("Projected cash · ",historical.text)
+            self.assertEqual(cycle_spend.call_args.args,(date(2026,11,25),date(2026,12,24)))
+            self.assertEqual(daily.call_args.args,(date(2026,11,25),date(2026,12,24)))
+            self.assertIn('30<span class="t-of">/ 30',historical.text)
+            self.assertIn("Closing cash · 24 Dec 2026",client.get("/?month=2026-11").text)
+            self.assertIn("Projected cash · 24 Jan 2027",client.get("/?cycle=2030-01-25").text)
             invalid=client.get("/?forecast_view=1&daily_spend=-1")
             self.assertIn("Daily spend must be",invalid.text)
             self.assertNotIn('class="chart forecast-chart"',invalid.text)
@@ -271,3 +288,41 @@ class CashForecastTests(TestCase):
         # Forecast extends past the 31-day previous-month comparison slots.
         self.assertGreater(lines["#f59e0b"][-1],lines["#94a3b8"][-1])
         self.assertEqual(lines["#f59e0b"],sorted(lines["#f59e0b"]))
+
+    def test_payday_cycle_overlay_aligns_by_elapsed_day_and_stops_before_payday(self):
+        import re
+        from xml.etree import ElementTree as ET
+        start,end = date(2027,1,26),date(2027,2,25)
+        prev_start,prev_end = date(2026,12,26),date(2027,1,25)
+        t = date(2027,2,2)
+        p=forecast.project(t,end,D(12000),D(125),{date(2027,2,6):D(500),date(2027,2,26):D(900)})
+        current=[(str(i+1),D(14000-i*50)) for i in range(8)]+[None]*23
+        previous=[(str(i+1),D(15000-i*100)) for i in range(31)]
+        svg=charts.payday_cash_chart(current,previous,p["points"],start,end,prev_start,prev_end)
+        self.assertEqual(ET.fromstring(svg).attrib["class"],"chart forecast-chart")
+        self.assertIn("Forecast to 25 Feb",svg)
+        self.assertIn("Actual 02 Feb 2027 · S$12,000.00",svg)
+        self.assertIn("scheduled S$500.00",svg)
+        self.assertNotIn("scheduled S$900.00",svg)
+        lines={color:[float(v.split(',')[0]) for v in coords.split()]
+               for coords,color in re.findall(r'<polyline points="([^"]+)"[^>]*stroke="([^"]+)"',svg)}
+        self.assertEqual(lines["#3b82f6"][-1],lines["#f59e0b"][0])
+        self.assertEqual(lines["#f59e0b"][-1],lines["#94a3b8"][-1])
+        self.assertEqual(lines["#3b82f6"][0],lines["#94a3b8"][0])
+        no_forecast=charts.payday_cash_chart(current,previous,[],start,end,prev_start,prev_end)
+        self.assertNotIn("Forecast to",no_forecast)
+        self.assertIn("cycle-chart",no_forecast)
+
+    def test_short_cycle_uses_real_day_count(self):
+        start,end=date(2027,2,26),date(2027,3,25)
+        prev_start,prev_end=date(2027,1,26),date(2027,2,25)
+        p=forecast.project(start,end,D(10000),D(125),{})
+        svg=charts.payday_cash_chart([None]*28,[("day",10000)]*31,p["points"],start,end,prev_start,prev_end)
+        self.assertIn("Forecast to 25 Mar",svg)
+        self.assertNotIn("Forecast 26 Mar",svg)
+        self.assertIn("25 Mar",svg)
+        self.assertEqual(p["days"],27)
+        self.assertEqual(p["ending_balance"],D("6625"))
+        # Clamping a 31st payday in February resets the selected period correctly.
+        self.assertEqual(forecast.cycle_start(date(2027,3,1),31),date(2027,2,28))
+        self.assertEqual(forecast.default_end(date(2027,3,1),31),date(2027,3,30))

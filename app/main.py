@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
@@ -191,158 +191,107 @@ def _dashboard_display_metrics(metrics: dict) -> dict:
 
 
 @app.get("/", response_class=HTMLResponse)
-def page_dashboard(request: Request, month: str = "", forecast_view: str = "",
-                   daily_spend: str = ""):
+def page_dashboard(request: Request, cycle: str = "", month: str = "",
+                   forecast_view: str = "", daily_spend: str = ""):
     t = today()
-    m = _dashboard_display_metrics(queries.dashboard(t))
-    fx = m["fx_rate"]
+    payday = queries.payday_day()
+    live_start = forecast.cycle_start(t, payday)
+    # The canonical selector is a cycle start date. Map old month bookmarks to
+    # the payday occurring in that month; do not permit future cycles.
+    selected_start = live_start
+    try:
+        if cycle:
+            selected_start = min(forecast.cycle_start(date.fromisoformat(cycle), payday), live_start)
+        elif month:
+            selected_start = min(forecast.cycle_start(date.fromisoformat(month + "-01").replace(
+                day=calendar.monthrange(int(month[:4]), int(month[5:]))[1]), payday), live_start)
+    except (ValueError, OverflowError):
+        selected_start = live_start
+    current_cycle = selected_start == live_start
+    cycle_end = forecast.default_end(selected_start, payday)
+    through = min(t, cycle_end)
+    previous_start = forecast.cycle_start(selected_start - timedelta(days=1), payday)
+    previous_end = selected_start - timedelta(days=1)
+    following_start = cycle_end + timedelta(days=1)
+    cycle_days = (cycle_end - selected_start).days + 1
+    previous_days = (previous_end - previous_start).days + 1
+    m = _dashboard_display_metrics(queries.dashboard_period(t, selected_start, cycle_end, include_projection=False))
 
-    # Parse requested month (YYYY-MM), default to current
-    import calendar as cal_mod
+    def series(first, end, days):
+        result = [None] * days
+        for row in queries.balance_history_range(first, end):
+            i = (row["snap_date"] - first).days
+            if 0 <= i < days and row["snap_date"] <= end:
+                result[i] = (row["snap_date"].strftime("%-d %b"), float(queries.d2(row["combined_sgd"])))
+        return result
 
-    if month:
-        try:
-            parts = month.split("-")
-            m_year, m_month = int(parts[0]), int(parts[1])
-        except (ValueError, IndexError):
-            m_year, m_month = t.year, t.month
-    else:
-        m_year, m_month = t.year, t.month
+    cur_pts = series(selected_start, through, cycle_days)
+    prev_pts = series(previous_start, previous_end, previous_days)
+    if current_cycle:
+        # Exactly the same actual anchor whether forecast is hidden or shown.
+        cur_pts[(t-selected_start).days] = (t.strftime("%-d %b"), float(m["net_cash"]["combined_sgd"]))
+    ending_point = next((p for p in reversed(cur_pts) if p is not None), None)
+    hero_cash = m["net_cash"]["combined_sgd"] if current_cycle else (ending_point[1] if ending_point else None)
 
-    # Previous month
-    if m_month == 1:
-        prev_year, prev_month = m_year - 1, 12
-    else:
-        prev_year, prev_month = m_year, m_month - 1
-
-    # Next month (for navigation)
-    if m_month == 12:
-        next_year, next_month = m_year + 1, 1
-    else:
-        next_year, next_month = m_year, m_month + 1
-
-    # Fetch both months
-    cur_rows = queries.balance_history_calendar_month(m_year, m_month)
-    # Filter to exact calendar month
-    cur_rows = [r for r in cur_rows
-                if r["snap_date"].year == m_year and r["snap_date"].month == m_month]
-    prev_rows = queries.balance_history_calendar_month(prev_year, prev_month)
-    prev_rows = [r for r in prev_rows
-                 if r["snap_date"].year == prev_year and r["snap_date"].month == prev_month]
-
-    cur_days = cal_mod.monthrange(m_year, m_month)[1]
-    prev_days = cal_mod.monthrange(prev_year, prev_month)[1]
-    max_days = max(cur_days, prev_days)
-
-    # Build day-of-month aligned slots for comparison_line_chart
-    # Each series: 31-element list (day 1..31) of (label, value) or None
-    # Current month truncates at today; previous month shows full month
-    def _build_series(rows, year, month_val, num_days, cap_day=None):
-        """Build a list of (day_label, combined_sgd) indexed by day-of-month (1-based)."""
-        pts = [None] * max_days
-        limit = min(cap_day, max_days) if cap_day else num_days
-        for r in rows:
-            day = r["snap_date"].day
-            if 1 <= day <= limit:
-                combined = float(
-                    (queries.d2(r["net_sgd"]) + queries.d2(r["net_myr"]) * fx).quantize(queries.TWO)
-                )
-                idx = day - 1
-                pts[idx] = (r["snap_date"].strftime("%-d %b"), combined)
-        return pts
-
-    # Truncate current month at today only when viewing the current month
-    today_cap = t.day if (m_year == t.year and m_month == t.month) else None
-    cur_pts = _build_series(cur_rows, m_year, m_month, cur_days, cap_day=today_cap)
-    prev_pts = _build_series(prev_rows, prev_year, prev_month, prev_days)
-
-    cur_month_label = f"{cal_mod.month_name[m_month]} {m_year}"
-    prev_month_label = f"{cal_mod.month_name[prev_month]} {prev_year}"
-    nw_svg = charts.comparison_line_chart(
-        cur_pts, prev_pts,
-        cur_label=cur_month_label,
-        prev_label=prev_month_label,
-    )
-
-    # Month navigation
-    prev_month_str = f"{prev_year}-{prev_month:02d}"
-    next_month_str = f"{next_year}-{next_month:02d}"
-    # Show next month link only if not in the future
-    show_next = date(next_year, next_month, 1) <= t.replace(day=1)
-
-    # 2) spend by category — ranked list (SGD-equivalent), sorted by amount desc
+    # One selected period drives category totals, elapsed days and actual burn.
     cat_legend = []
-    visible = sorted(
-        [c for c in m["spend_by_category"] if c["sgd_eq"] > 0],
-        key=lambda c: c["sgd_eq"], reverse=True,
-    )
+    visible = sorted([c for c in m["spend_by_category"] if c["sgd_eq"] > 0],
+                     key=lambda c: c["sgd_eq"], reverse=True)
     total_sgd = float(m["total_expenses_sgd"])
     max_sgd = float(visible[0]["sgd_eq"]) if visible else 0
     for i, c in enumerate(visible):
-        color = charts.SERIES[i % len(charts.SERIES)]
         sgd = float(c["sgd_eq"])
         cat_legend.append({
             "category": c["category"], "sgd": c["sgd_eq"],
-            "color": color, "is_discretionary": c["is_discretionary"],
+            "color": charts.SERIES[i % len(charts.SERIES)], "is_discretionary": c["is_discretionary"],
             "bar_pct": round(sgd / max_sgd * 100, 1) if max_sgd else 0,
             "pct": round(sgd / total_sgd * 100, 1) if total_sgd else 0,
         })
 
-    # 3) daily discretionary spend trend (bars, day 1..elapsed)
-    ds = queries.daily_spend(t.replace(day=1), t, discretionary_only=True)
+    ds = queries.daily_spend(selected_start, through, discretionary_only=True)
     elapsed = m["days_elapsed"]
-    bars = [{
-        "label": str(day),
-        "value": float(ds.get(t.replace(day=day), 0)),
-        "show_label": (day == 1 or day % 5 == 0 or day == elapsed),
-        "show_value": (
-            float(ds.get(t.replace(day=day), 0)) > 0 and (
-                elapsed <= 14
-                or day == 1 or day % 5 == 0 or day == elapsed
-                or day > elapsed - 7
-            )
-        ),
-    } for day in range(1, elapsed + 1)]
-    bars_svg = charts.bar_chart(bars)
+    bars = []
+    for i in range(elapsed):
+        day = selected_start + timedelta(days=i)
+        value = float(ds.get(day, 0))
+        label = i == 0 or (i+1) % 5 == 0 or i == elapsed-1
+        bars.append({"label": day.strftime("%-d %b"), "value": value,
+                     "show_label": label,
+                     "show_value": value > 0 and (elapsed <= 14 or label or i >= elapsed-7)})
 
     fx_detail = queries.fx_rates_detail()
     fx_updated = max((r["updated_at"] for r in fx_detail), default=None)
-    # One read-only payday scenario drives both the tile and optional chart.
-    # Keep the historical month navigation and actual average burn independent.
-    is_current_month = (m_year, m_month) == (t.year, t.month)
-    show_forecast = forecast_view == "1" and is_current_month
+    show_forecast = forecast_view == "1" and current_cycle
     try:
-        saved_spend = forecast.parse_daily_spend(request.cookies.get("tally_forecast_spend", "125"))
+        rate = forecast.parse_daily_spend(request.cookies.get("tally_forecast_spend", "125"))
     except ValueError:
-        saved_spend = forecast.DEFAULT_DAILY_SPEND
-    rate = saved_spend
-    payday = queries.payday_day()
-    end_date = forecast.default_end(t, payday)
+        rate = forecast.DEFAULT_DAILY_SPEND
     forecast_error = ""
     valid_rate = False
-    if daily_spend:
+    if daily_spend and current_cycle:
         try:
             rate = forecast.parse_daily_spend(daily_spend)
             valid_rate = True
         except ValueError as exc:
             forecast_error = str(exc)
-    rates = queries.get_fx_rates()
-    cycle_burn = queries.payday_cycle_actuals(t, payday, rates)
-    scheduled = queries.upcoming_recurring_daily(t, end_date, rates)
-    scenario = forecast.project(t, end_date, m["net_cash"]["combined_sgd"], rate, scheduled)
-    if show_forecast and not forecast_error:
-        nw_svg = charts.calendar_cash_forecast_chart(cur_pts, prev_pts, scenario["points"],
-                                                    t.replace(day=1), cur_label=cur_month_label,
-                                                    prev_label=prev_month_label)
+    scenario = None
+    if current_cycle:
+        rates = queries.get_fx_rates()
+        scheduled = queries.upcoming_recurring_daily(t, cycle_end, rates)
+        scenario = forecast.project(t, cycle_end, m["net_cash"]["combined_sgd"], rate, scheduled)
+    nw_svg = charts.payday_cash_chart(
+        cur_pts, prev_pts, scenario["points"] if show_forecast and not forecast_error else [],
+        selected_start, cycle_end, previous_start, previous_end,
+    )
     response = templates.TemplateResponse(
         "dashboard.html",
-        base_ctx(request, m=m, nw_svg=nw_svg,
-                 bars_svg=bars_svg, cat_legend=cat_legend, fx_updated=fx_updated,
-                 cur_month=cur_month_label, prev_month_str=prev_month_str,
-                 next_month_str=next_month_str, show_next=show_next,
-                 month_selection=month, show_forecast=show_forecast, daily_spend=rate,
-                 is_current_month=is_current_month, forecast=scenario, payday_day=payday,
-                 forecast_error=forecast_error, cycle_burn=cycle_burn, cycle_today=t),
+        base_ctx(request, m=m, nw_svg=nw_svg, hero_cash=hero_cash,
+                 bars_svg=charts.bar_chart(bars), cat_legend=cat_legend, fx_updated=fx_updated,
+                 cycle_start=selected_start, cycle_end=cycle_end, cycle_through=through,
+                 prev_cycle=previous_start.isoformat(), next_cycle=following_start.isoformat(),
+                 show_next=not current_cycle, show_forecast=show_forecast, daily_spend=rate,
+                 is_current_cycle=current_cycle, forecast=scenario, payday_day=payday,
+                 forecast_error=forecast_error),
     )
     if valid_rate:
         response.set_cookie("tally_forecast_spend", str(rate), max_age=365*86400,

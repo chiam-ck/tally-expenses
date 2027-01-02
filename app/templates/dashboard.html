@@ -19,30 +19,30 @@
 <!-- HERO: liquid cash + trend -->
 <section class="hero">
   <div class="hero-main">
-    <div class="hero-label">Liquid cash · Combined SGD <span class="muted">(month-on-month)</span></div>
-    <div class="hero-value">{{ m.net_cash.combined_sgd | money }}</div>
-    <div class="hero-sub">
+    <div class="hero-label">{% if is_current_cycle %}Liquid cash · Combined SGD{% else %}Cycle-end liquid cash · Combined SGD{% endif %} <span class="muted">(payday cycle)</span></div>
+    <div class="hero-value">{% if hero_cash is not none %}{{ hero_cash | money }}{% else %}—{% endif %}</div>
+    {% if is_current_cycle %}<div class="hero-sub">
       <span class="chip"><i class="swatch sgd"></i>Net SGD <b>{{ m.net_cash.SGD | money }}</b></span>
       <span class="chip"><i class="swatch myr"></i>Net MYR <b>{{ m.net_cash.MYR | money }}</b></span>
       <span class="chip muted">FX {{ m.fx_rate }}</span>
     </div>
-    <!-- Month navigation -->
+    {% endif %}
+    <!-- Payday cycle navigation -->
     <div class="month-nav">
-      <a href="/?month={{ prev_month_str }}" class="month-arrow" title="Previous month">◀</a>
-      <span class="month-label">{{ cur_month }}</span>
+      <a href="/?cycle={{ prev_cycle }}" class="month-arrow" title="Previous pay cycle">◀</a>
+      <span class="month-label">{{ cycle_start.strftime('%-d %b %Y') }} – {{ cycle_end.strftime('%-d %b %Y') }}</span>
       {% if show_next %}
-      <a href="/?month={{ next_month_str }}" class="month-arrow" title="Next month">▶</a>
+      <a href="/?cycle={{ next_cycle }}" class="month-arrow" title="Next pay cycle">▶</a>
       {% else %}
-      <span class="month-arrow disabled" title="Current month">▶</span>
+      <span class="month-arrow disabled" title="Current pay cycle">▶</span>
       {% endif %}
     </div>
   </div>
   <div class="hero-chart">{{ nw_svg | safe }}</div>
   <div class="forecast-panel">
     <form method="get" action="/" class="forecast-form">
-      {% if month_selection %}<input type="hidden" name="month" value="{{ month_selection }}">{% endif %}
-      {% if not is_current_month %}
-      <a href="/?forecast_view=1">Show forecast on current month</a>
+      {% if not is_current_cycle %}
+      <a href="/?forecast_view=1">Show forecast on current pay cycle</a>
       {% else %}
       <label>Unplanned spend / day (SGD)<input type="number" name="daily_spend" min="0" max="100000" step="0.01" required value="{{ daily_spend }}"></label>
       <button type="submit" name="forecast_view" value="{{ '1' if show_forecast else '0' }}">Apply</button>
@@ -53,7 +53,7 @@
       {% endif %}
       {% endif %}
     </form>
-    <p class="note">Monthly payday: day {{ payday_day }} · Forecast ends the day before payday · <a href="/settings/payday">Change</a></p>
+    <p class="note">Payday: day {{ payday_day }} · Forecast ends the day before payday · <a href="/settings/payday">Change</a></p>
     {% if forecast_error %}<p role="alert" class="forecast-error">{{ forecast_error }}</p>{% endif %}
   </div>
 </section>
@@ -61,7 +61,7 @@
 <!-- ranked category spend list (replaces donut) -->
 <div class="dash-row">
   <section class="card cat-rank-card">
-    <h3 class="card-title">Spend by category · MTD</h3>
+    <h3 class="card-title">Spend by category · pay cycle</h3>
     <div class="cat-rank-list">
       {% for c in cat_legend %}
       <div class="cr-row">
@@ -72,7 +72,7 @@
         <span class="cr-pct">{{ c.pct }}%</span>
       </div>
       {% else %}
-      <p class="muted" style="padding:12px 0">No expenses this month yet.</p>
+      <p class="muted" style="padding:12px 0">No expenses in this pay cycle.</p>
       {% endfor %}
     </div>
     {% if fx_updated %}<p class="note" style="margin-top:auto; padding-top:10px">Amounts shown SGD‑equivalent · FX updated {{ fx_updated.strftime('%-d %b, %H:%M') }} (open.er-api.com)</p>{% endif %}
@@ -80,19 +80,19 @@
 
   <section class="stat-tiles">
     <div class="tile">
-      <div class="t-label">Total MTD · SGD</div>
+      <div class="t-label">Total cycle spend · SGD</div>
       <div class="t-value">{{ m.total_expenses_sgd | money }}</div>
     </div>
     <div class="tile">
-      <div class="t-label">Days elapsed</div>
+      <div class="t-label">Cycle days elapsed</div>
       <div class="t-value">{{ m.days_elapsed }}<span class="t-of">/ {{ m.days_in_month }}</span></div>
     </div>
     <div class="tile">
       <div class="t-label">Avg daily burn · payday cycle</div>
-      <div class="t-value">{{ cycle_burn.cycle_avg_daily_burn_sgd | money }}</div>
-      <div class="t-foot">Actual discretionary · {{ cycle_burn.cycle_start.strftime('%d %b') }}–{{ cycle_today.strftime('%d %b') }} ({{ cycle_burn.cycle_days_elapsed }}d)</div>
+      <div class="t-value">{{ m.avg_daily_burn | money }}</div>
+      <div class="t-foot">Actual discretionary · {{ cycle_start.strftime('%d %b') }}–{{ cycle_through.strftime('%d %b') }} ({{ m.days_elapsed }}d)</div>
     </div>
-    <div class="tile accent has-tooltip" tabindex="0">
+    {% if is_current_cycle %}<div class="tile accent has-tooltip" tabindex="0">
       <div class="t-label">Projected cash · {{ forecast.end.strftime('%d %b %Y') }}</div>
       <div class="t-value forecast-cash-value {% if forecast.ending_balance < 0 %}neg{% endif %}">S${{ forecast.ending_balance | money }}</div>
       <div class="t-foot">Planned −S${{ forecast.planned_total | money }}</div>
@@ -104,19 +104,26 @@
         <div class="tt-row"><span>No future income assumed</span></div>
       </div>
     </div>
+    {% else %}
+    <div class="tile accent">
+      <div class="t-label">Closing cash · {{ cycle_end.strftime('%d %b %Y') }}</div>
+      <div class="t-value">{% if hero_cash is not none %}S${{ hero_cash | money }}{% else %}—{% endif %}</div>
+      <div class="t-foot">Actual carry-forward balance</div>
+    </div>
+    {% endif %}
   </section>
 </div>
 
 <!-- daily spend trend -->
 <section class="card">
-  <h3 class="card-title">Daily discretionary spend · this month <span class="muted">(SGD)</span></h3>
+  <h3 class="card-title">Daily discretionary spend · pay cycle <span class="muted">(SGD)</span></h3>
   <div class="chart-wrap chart-wide">{{ bars_svg | safe }}</div>
 </section>
 
 <!-- detail tables -->
 <div class="cols">
   <section>
-    <h2>Latest balances</h2>
+    <h2>Latest balances · today</h2>
     <div class="card">
       <table>
         <thead><tr><th>Account</th><th>Cur</th><th class="num">Balance</th><th class="num">As of</th></tr></thead>

@@ -113,21 +113,22 @@ tracks spending without waiting for the next manual snapshot.)
 - Upsert on `(snap_date, account_id) DO NOTHING` so it never overwrites a real form snapshot for the 1st
   and never duplicates.
 
-### 5.5 Dashboard metrics (all "current month" = month of today, Asia/Singapore)
-- **Net cash (SGD)** = Σ latest balance of SGD assets − Σ latest balance of SGD liabilities.
-- **Net cash (MYR)** = same for MYR.
-- **Combined (SGD)** = Net SGD + Net MYR × `app_config.myr_to_sgd`.
-- **Latest balance per account** from `v_latest_balance` (+ account meta).
-- **Spend by category (MTD)** = Σ `transactions.amount` where `flow='expense'`, `currency='SGD'`,
-  `txn_date` in current month, grouped by category. (Show MYR column too if any MYR expenses.)
-- **Total expenses (MTD, SGD)** = Σ of the above.
-- **Days elapsed** = `today.day`.
-- **Avg daily burn (dashboard tile)** = SGD-equivalent discretionary expenses from the most recent
-  configured payday through today, divided by inclusive elapsed cycle days. Excludes transfers,
-  credit card payments and non-discretionary categories. Resets on payday.
-- **Legacy API average daily burn / projected month** retain their calendar-month extrapolation.
-- **Projected cash (dashboard tile)** uses a fixed configurable daily allowance (default SGD 125),
-  future planned payments and current cash through the day before payday, independent of actual burn.
+### 5.5 Dashboard metrics (Asia/Singapore)
+- **Net cash** = latest assets minus liabilities; combined SGD uses all account currencies and current FX.
+- **Latest balances** from `v_latest_balance`; always live, even in a historical cycle.
+- **Payday cycle** starts on the configured monthly payday (clamped for short months)
+  and ends the day before the next payday. Current actuals stop at today; past cycles show their full span.
+- **Spend by category / total cycle spend** = SGD-equivalent posted expenses in the selected cycle,
+  excluding transfers and credit-card payments.
+- **Cycle days elapsed** = inclusive days from selected cycle start through actual cutoff.
+- **Daily discretionary spend / avg daily burn** = discretionary actuals in that cycle;
+  average = discretionary spend / inclusive elapsed days. Resets on payday.
+- **Cash chart** aligns current and prior cycles by elapsed day, using daily as-of balance carry-forward.
+  Historical selection shows actual closing cash, not a hindsight forecast.
+- **Projected cash** uses current live cash less future planned payments and fixed
+  configurable daily unplanned allowance (default SGD 125), through the day before payday.
+  No future income is assumed; optional forecast line does not affect the tile.
+- **Legacy API /api/dashboard** and digest retain calendar-month metrics and extrapolation.
 
 ## 6. Pages (Jinja, server-rendered, system-aware light/dark theme)
 
@@ -136,7 +137,7 @@ text `#eef2f8`, muted `#93a0b8`, accent `#3b82f6`. Mobile-first, `max-width:460p
 
 ### `GET /` — Dashboard
 KPI band (Net SGD / Net MYR / Combined), latest-balance table, spend-by-category table (flag
-discretionary), Total MTD / calendar days elapsed / payday-cycle avg daily burn / projected cash before payday. Links to the two forms.
+discretionary), Total cycle spend / cycle days elapsed / payday-cycle avg daily burn / projected cash before payday. Links to the two forms.
 
 ### `GET /balance` — Balance capture form
 - One number input per **active** account, pre-filled with the latest balance per account.

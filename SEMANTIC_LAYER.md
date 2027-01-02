@@ -75,17 +75,18 @@ public endpoint; falls back to last-known/static rates on failure.
 
 ## 4. Derived metrics (what the dashboard means)
 
-All SGD-equivalent, for the **current month** unless noted.
+All SGD-equivalent. The dashboard uses the selected payday cycle; the legacy calendar-month API retains its original reporting scope.
 
 | Metric | Meaning | How it's computed |
 |---|---|---|
 | **Liquid cash** | Net spendable cash across all accounts | Σ over accounts of `balance * to_sgd`, assets positive, **liabilities negative** |
-| **Total expenses (MTD)** | Spend so far this month | Σ of `expense` transactions × `to_sgd`, month-to-date |
+| **Total cycle spend** | Posted expenses in selected pay cycle | Σ expense × FX from payday through actual cutoff, excluding non-spend transfers/card payments |
 | **Spend by category** | Per-category SGD-equivalent totals | grouped expenses; non-SGD shown with native breakdown |
-| **Days elapsed / remaining** | Position within the month | `today.day` / `days_in_month − day` |
+| **Cycle days elapsed / remaining** | Position within the selected payday cycle | Inclusive elapsed days / remaining days through day before payday |
 | **Average daily burn (dashboard tile / payday API)** | Actual discretionary spend rate since payday | `cycle_discretionary_sgd / cycle_days_elapsed` (inclusive of today) |
 | **Legacy API average daily burn** | Calendar-month discretionary rate | `(discretionary expenses MTD) / days_elapsed` |
-| **Projected month** | Estimated month-end spend | `total_expenses + avg_daily_burn × days_remaining` |
+| **Projected cash (dashboard / payday API)** | Estimated liquid cash before next payday | Current cash − scheduled expenses − fixed daily unplanned rate × days remaining |
+| **Projected month (legacy API)** | Estimated month-end spend | Legacy MTD + upcoming payments + actual burn × remaining calendar days |
 
 Note **burn uses only discretionary categories** — fixed costs are excluded so
 the rate reflects controllable spending. "Liquid cash" was formerly labelled

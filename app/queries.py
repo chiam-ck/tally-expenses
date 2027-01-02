@@ -475,6 +475,7 @@ def daily_spend(month_start: date, month_end: date,
         LEFT JOIN fx_rates f ON f.currency = t.currency
         WHERE t.flow = 'expense'
           AND t.txn_date >= %(start)s AND t.txn_date <= %(end)s
+          AND t.category NOT IN ('Transfer', 'Credit Card Payment')
         GROUP BY t.txn_date
         ORDER BY t.txn_date
         """,
@@ -484,11 +485,23 @@ def daily_spend(month_start: date, month_end: date,
 
 
 def dashboard(today: date) -> dict:
-    """Compute every dashboard metric for the month containing ``today``."""
-    days_in_month = calendar.monthrange(today.year, today.month)[1]
-    month_start = today.replace(day=1)
-    month_end = today.replace(day=days_in_month)
-    days_elapsed = today.day
+    """Legacy calendar-month API/digest metrics, retained for compatibility."""
+    first = today.replace(day=1)
+    last = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    return dashboard_period(today, first, last, actual_end=last)
+
+
+def dashboard_period(today: date, month_start: date, month_end: date, *,
+                     actual_end: date | None = None, include_projection: bool = True) -> dict:
+    """Read-only metrics for an explicit inclusive period.
+
+    For payday dashboard views, actuals never include future dates; the legacy
+    calendar-month caller explicitly retains its old end-of-month semantics.
+    Net cash and latest balances are always live, not historical.
+    """
+    through = min(today, month_end)
+    days_in_month = (month_end - month_start).days + 1
+    days_elapsed = max(0, (through - month_start).days + 1)
     days_remaining = days_in_month - days_elapsed
 
     rates = get_fx_rates()
@@ -502,7 +515,7 @@ def dashboard(today: date) -> dict:
     ).quantize(TWO)
 
     # Aggregate category spend to SGD-equivalent (so non-SGD spend is counted).
-    rows = category_spend_rows(month_start, month_end)
+    rows = category_spend_rows(month_start, actual_end or through)
     by_cat: dict[str, dict] = {}
     for r in rows:
         c = by_cat.setdefault(r["category"], {
@@ -534,7 +547,7 @@ def dashboard(today: date) -> dict:
     avg_daily_burn = (
         (disc_sgd / days_elapsed).quantize(TWO) if days_elapsed else Decimal("0.00")
     )
-    upcoming = upcoming_recurring_sgd(today, month_end, rates)
+    upcoming = upcoming_recurring_sgd(today, month_end, rates) if include_projection and today < month_end else Decimal('0.00')
     burn_projection = (avg_daily_burn * days_remaining).quantize(TWO)
     projected_month = (total_sgd + upcoming + burn_projection).quantize(TWO)
 
@@ -814,6 +827,31 @@ def balance_history_window(days: int) -> list[dict]:
         ORDER BY snap_date ASC
         """,
         {"days": days},
+    )
+
+
+def balance_history_range(start: date, end: date) -> list[dict]:
+    """Exact daily cash history for a cycle, using latest as-of balances and live FX."""
+    if end < start:
+        return []
+    return db.query(
+        """
+        WITH day_balances AS (
+            SELECT d::date AS snap_date, a.type, a.currency,
+                   (SELECT b.balance FROM balances b
+                    WHERE b.account_id = a.account_id AND b.snap_date <= d::date
+                    ORDER BY b.snap_date DESC, b.id DESC LIMIT 1) AS balance
+            FROM generate_series(%(start)s::date, %(end)s::date, '1 day'::interval) AS d
+            CROSS JOIN accounts a
+        )
+        SELECT snap_date,
+               SUM((CASE WHEN type = 'asset' THEN balance ELSE -balance END)
+                   * COALESCE(f.to_sgd, 1)) AS combined_sgd
+        FROM day_balances b LEFT JOIN fx_rates f ON f.currency = b.currency
+        WHERE balance IS NOT NULL
+        GROUP BY snap_date ORDER BY snap_date ASC
+        """,
+        {"start": start, "end": end},
     )
 
 
